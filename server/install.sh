@@ -34,7 +34,11 @@ install -d -m 0755 /usr/local/lib/vpnxray
 install -m 0755 xray /usr/local/lib/vpnxray/xray.next
 mv /usr/local/lib/vpnxray/xray.next /usr/local/lib/vpnxray/xray
 mv "$conf/config.next.json" "$conf/config.json"
-install -m 0644 vpnxray.service /etc/systemd/system/
+unit=/etc/systemd/system/vpnxray.service
+if ! cmp -s vpnxray.service "$unit"; then
+  install -m 0644 vpnxray.service "$unit.next"
+  mv -fT "$unit.next" "$unit"
+fi
 systemctl daemon-reload
 systemctl enable vpnxray.service >&2
 systemctl restart vpnxray.service
@@ -57,4 +61,5 @@ for attempt in range(30):
 PY
 systemctl is-active --quiet vpnxray.service
 mv "$conf/profile.next" "$conf/client.vless"
+sync -f "$conf" /usr/local/lib/vpnxray /etc/systemd/system
 cat "$conf/client.vless"
