@@ -29,9 +29,10 @@ SNI_CANDIDATES=(
   swdist.apple.com dl.google.com www.google.com www.yahoo.com www.ebay.com
 )
 
-log()  { echo "[vpnx] $*"; }
-die()  { echo "VPNX-ERROR $*"; exit 1; }
-trap 'echo "VPNX-ERROR line $LINENO: command failed: $BASH_COMMAND"' ERR
+# Messages go to stderr so that $(...) captures only real values.
+log()  { echo "[vpnx] $*" >&2; }
+die()  { echo "VPNX-ERROR $*" >&2; exit 1; }
+trap 'echo "VPNX-ERROR line $LINENO: command failed: $BASH_COMMAND" >&2' ERR
 
 need_root() { [[ $(id -u) -eq 0 ]] || die "run as root (or via sudo)"; }
 
@@ -349,8 +350,11 @@ cmd_install() {
   [[ -n ${HOST:-} ]] || HOST=$(public_ip)
   [[ -n ${HOST:-} ]] || die "cannot detect public IP, pass --host"
   if [[ $HOST == *:* && $HOST != \[* ]]; then HOST="[$HOST]"; fi
+  # drop a broken value left by an earlier failed run
+  [[ ${SNI:-} =~ ^[A-Za-z0-9.-]+$ ]] || SNI=''
   if [[ $sni == auto ]]; then
-    [[ -n ${SNI:-} ]] || SNI=$(pick_sni)
+    [[ -n $SNI ]] || SNI=$(pick_sni)
+    [[ $SNI =~ ^[A-Za-z0-9.-]+$ ]] || die "cannot choose a camouflage site, pass --sni"
   else
     [[ $sni =~ ^[A-Za-z0-9.-]+$ ]] || die "bad SNI $sni"
     [[ -n $(probe_sni "$sni") ]] || log "warning: $sni does not look like a TLS 1.3 + h2 + X25519 site"
