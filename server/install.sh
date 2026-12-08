@@ -125,14 +125,25 @@ neighbour_domains() {
   seq 1 254 | grep -vx "${BASH_REMATCH[2]}" |
     xargs -P 64 -I{} bash -c 'timeout 4 openssl s_client -connect "$0:443" -tls1_3 -alpn h2 </dev/null 2>/dev/null |
       openssl x509 -noout -ext subjectAltName 2>/dev/null' "$base.{}" |
-    grep -oE 'DNS:[A-Za-z0-9.-]+' | cut -d: -f2 | grep -v '^[*.]' | grep -E '\.[A-Za-z]{2,}$' | sort -u | head -60 || true
+    grep -oE 'DNS:[A-Za-z0-9.-]+' | cut -d: -f2 | grep -v '^[*.]' | grep -E '\.[A-Za-z]{2,}$' |
+    good_camouflage | sort -u | head -60 || true
+}
+
+# Drops names that make poor camouflage: dynamic DNS and tunnel services
+# (home servers that may vanish), internal names, and deep/odd subdomains.
+# Only "domain.tld" and "www.domain.tld" (incl. two-part TLDs like co.uk) stay.
+good_camouflage() {
+  grep -viE '(^|\.)(duckdns\.org|ddns\.net|no-ip\.[a-z.]+|noip\.[a-z]+|dynu\.[a-z]+|afraid\.org|freedns\.[a-z.]+|dyndns\.[a-z]+|nip\.io|sslip\.io|hopto\.org|zapto\.org|servehttp\.com|myftp\.[a-z]+|ngrok[a-z.-]*|trycloudflare\.com|keenetic\.[a-z]+|mykeenetic\.[a-z]+|synology\.me|myds\.me|router\.[a-z]+|local|lan|internal|localhost|home\.arpa)$' |
+    grep -viE '(^|\.)(mail|smtp|imap|pop|mx|ns[0-9]*|cpanel|webmail|panel|vps|server|srv|host|node|static|dyn|ip|test|dev|stage|staging|vpn)[0-9-]*\.' |
+    grep -vE '[0-9]{3,}' |
+    awk -F. '{ n = NF; if ($1 == "www") n--; if (n == 2 || (n == 3 && length($(NF-1)) <= 3)) print }'
 }
 
 # Prints "<ms> <domain>" for neighbour domains that resolve into our /24 and are
 # valid REALITY targets: the camouflage then matches the server's own network.
 probe_neighbour() {
   local d=$1 base=$2 addrs
-  addrs=$(getent ahostsv4 "$d" 2>/dev/null | awk '{print $1}' | sort -u)
+  addrs=$(getent ahostsv4 "$d" 2>/dev/null | awk '{print $1}' | sort -u) || return 0
   grep -q "^${base//./\\.}\." <<<"$addrs" || return 0
   probe_sni "$d" verify
 }
