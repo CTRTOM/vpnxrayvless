@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/xtls/xray-core/core"
@@ -121,42 +123,66 @@ func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string) (*tunnel, 
 	return t, nil
 }
 
+// configure assigns addresses, routes and DNS to the TUN adapter. IPv4 is required;
+// IPv6 is best effort (it may be disabled on the PC). Windows can report
+// "Element not found" while a fresh adapter is still initialising, so retry.
 func (t *tunnel) configure(index uint32) error {
+	var err error
+	for i := 0; i < 30; i++ {
+		if err = t.configureOnce(index); err == nil {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return err
+}
+
+func (t *tunnel) configureOnce(index uint32) error {
 	luid, err := winipcfg.LUIDFromIndex(index)
 	if err != nil {
-		return err
+		return fmt.Errorf("адаптер: %w", err)
 	}
 	t.tunLUID = luid
-	addrs := []netip.Prefix{
-		netip.PrefixFrom(netip.MustParseAddr(xcfg.TunIPv4), xcfg.TunMask4),
-		netip.PrefixFrom(netip.MustParseAddr(xcfg.TunIPv6), xcfg.TunMask6),
+	if ipif, err := luid.IPInterface(windows.AF_INET); err == nil {
+		ipif.UseAutomaticMetric = false
+		ipif.Metric = 0
+		ipif.NLMTU = xcfg.TunMTU
+		ipif.Set()
+	} else {
+		return fmt.Errorf("IPv4 на адаптере: %w", err)
 	}
-	if err := luid.SetIPAddresses(addrs); err != nil {
-		return err
-	}
-	for _, fam := range []winipcfg.AddressFamily{windows.AF_INET, windows.AF_INET6} {
-		if ipif, err := luid.IPInterface(fam); err == nil {
-			ipif.UseAutomaticMetric = false
-			ipif.Metric = 0
-			ipif.NLMTU = xcfg.TunMTU
-			ipif.Set()
-		}
+	v4addr := netip.PrefixFrom(netip.MustParseAddr(xcfg.TunIPv4), xcfg.TunMask4)
+	if err := luid.SetIPAddressesForFamily(windows.AF_INET, []netip.Prefix{v4addr}); err != nil {
+		return fmt.Errorf("IP-адрес: %w", err)
 	}
 	v4 := netip.IPv4Unspecified()
-	v6 := netip.IPv6Unspecified()
-	routes := []*winipcfg.RouteData{
+	if err := luid.SetRoutesForFamily(windows.AF_INET, []*winipcfg.RouteData{
 		{Destination: netip.MustParsePrefix("0.0.0.0/1"), NextHop: v4, Metric: 0},
 		{Destination: netip.MustParsePrefix("128.0.0.0/1"), NextHop: v4, Metric: 0},
-		{Destination: netip.MustParsePrefix("::/1"), NextHop: v6, Metric: 0},
-		{Destination: netip.MustParsePrefix("8000::/1"), NextHop: v6, Metric: 0},
-	}
-	if err := luid.SetRoutes(routes); err != nil {
-		return err
+	}); err != nil {
+		return fmt.Errorf("маршруты: %w", err)
 	}
 	if err := luid.SetDNS(windows.AF_INET, []netip.Addr{netip.MustParseAddr(xcfg.TunDNS)}, nil); err != nil {
-		return err
+		if nerr := netsh("interface", "ipv4", "set", "dnsservers", "name="+xcfg.TunName, "static", xcfg.TunDNS, "primary", "validate=no"); nerr != nil {
+			return fmt.Errorf("DNS: %w", err)
+		}
 	}
-	luid.SetDNS(windows.AF_INET6, nil, nil)
+
+	// IPv6: capture it so it does not leak past the VPN; ignore if IPv6 is disabled.
+	if ipif, err := luid.IPInterface(windows.AF_INET6); err == nil {
+		ipif.UseAutomaticMetric = false
+		ipif.Metric = 0
+		ipif.NLMTU = xcfg.TunMTU
+		ipif.Set()
+		v6 := netip.IPv6Unspecified()
+		v6addr := netip.PrefixFrom(netip.MustParseAddr(xcfg.TunIPv6), xcfg.TunMask6)
+		if luid.SetIPAddressesForFamily(windows.AF_INET6, []netip.Prefix{v6addr}) == nil {
+			luid.SetRoutesForFamily(windows.AF_INET6, []*winipcfg.RouteData{
+				{Destination: netip.MustParsePrefix("::/1"), NextHop: v6, Metric: 0},
+				{Destination: netip.MustParsePrefix("8000::/1"), NextHop: v6, Metric: 0},
+			})
+		}
+	}
 	return nil
 }
 
@@ -173,6 +199,16 @@ func (t *tunnel) stop() {
 	}
 	t.cleanup()
 	flushDNS()
+}
+
+func netsh(args ...string) error {
+	cmd := exec.Command("netsh", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, out)
+	}
+	return nil
 }
 
 var procFlushDNS = windows.NewLazySystemDLL("dnsapi.dll").NewProc("DnsFlushResolverCache")
