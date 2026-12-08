@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -155,12 +156,10 @@ func (t *tunnel) configureOnce(index uint32) error {
 	if err := luid.SetIPAddressesForFamily(windows.AF_INET, []netip.Prefix{v4addr}); err != nil {
 		return fmt.Errorf("IP-адрес: %w", err)
 	}
-	v4 := netip.IPv4Unspecified()
-	if err := luid.SetRoutesForFamily(windows.AF_INET, []*winipcfg.RouteData{
-		{Destination: netip.MustParsePrefix("0.0.0.0/1"), NextHop: v4, Metric: 0},
-		{Destination: netip.MustParsePrefix("128.0.0.0/1"), NextHop: v4, Metric: 0},
-	}); err != nil {
-		return fmt.Errorf("маршруты: %w", err)
+	for _, dst := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
+		if err := addRoute(luid, netip.MustParsePrefix(dst)); err != nil {
+			return fmt.Errorf("маршруты: %w", err)
+		}
 	}
 	if err := luid.SetDNS(windows.AF_INET, []netip.Addr{netip.MustParseAddr(xcfg.TunDNS)}, nil); err != nil {
 		if nerr := netsh("interface", "ipv4", "set", "dnsservers", "name="+xcfg.TunName, "static", xcfg.TunDNS, "primary", "validate=no"); nerr != nil {
@@ -174,13 +173,10 @@ func (t *tunnel) configureOnce(index uint32) error {
 		ipif.Metric = 0
 		ipif.NLMTU = xcfg.TunMTU
 		ipif.Set()
-		v6 := netip.IPv6Unspecified()
 		v6addr := netip.PrefixFrom(netip.MustParseAddr(xcfg.TunIPv6), xcfg.TunMask6)
 		if luid.SetIPAddressesForFamily(windows.AF_INET6, []netip.Prefix{v6addr}) == nil {
-			luid.SetRoutesForFamily(windows.AF_INET6, []*winipcfg.RouteData{
-				{Destination: netip.MustParsePrefix("::/1"), NextHop: v6, Metric: 0},
-				{Destination: netip.MustParsePrefix("8000::/1"), NextHop: v6, Metric: 0},
-			})
+			addRoute(luid, netip.MustParsePrefix("::/1"))
+			addRoute(luid, netip.MustParsePrefix("8000::/1"))
 		}
 	}
 	return nil
@@ -199,6 +195,28 @@ func (t *tunnel) stop() {
 	}
 	t.cleanup()
 	flushDNS()
+}
+
+// addRoute adds an on-link route via the TUN adapter. Existing routes are kept:
+// flushing would also try to delete routes Windows owns and fail with "Element not found".
+func addRoute(luid winipcfg.LUID, dst netip.Prefix) error {
+	hop := netip.IPv4Unspecified()
+	if dst.Addr().Is6() {
+		hop = netip.IPv6Unspecified()
+	}
+	err := luid.AddRoute(dst, hop, 0)
+	if err == nil || errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
+		return nil
+	}
+	fam := "ipv4"
+	if dst.Addr().Is6() {
+		fam = "ipv6"
+	}
+	if nerr := netsh("interface", fam, "add", "route", dst.String(), "interface="+xcfg.TunName, "metric=0", "store=active"); nerr == nil ||
+		strings.Contains(nerr.Error(), "exist") {
+		return nil
+	}
+	return err
 }
 
 func netsh(args ...string) error {
