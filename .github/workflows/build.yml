@@ -29,8 +29,14 @@ jobs:
           gradle-version: "8.14.3"
 
       - name: Version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ $GITHUB_REF == refs/tags/v* ]]; then v=${GITHUB_REF#refs/tags/v}; else v=0.0.0-${GITHUB_SHA::7}; fi
+          v=$(tr -d ' \n' < VERSION)
+          # publish a release once per VERSION value (from a tag or the first push that sets it)
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then v=${GITHUB_REF#refs/tags/v}; echo "RELEASE=1" >> "$GITHUB_ENV";
+          elif ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$v" >/dev/null 2>&1; then echo "RELEASE=1" >> "$GITHUB_ENV";
+          else v=$v-dev.${GITHUB_SHA::7}; fi
           echo "VERSION=$v" >> "$GITHUB_ENV"
           echo "VPNX_VERSION=$v" >> "$GITHUB_ENV"
           echo "VPNX_VERSION_CODE=$(( $(date +%s) / 60 - 29000000 ))" >> "$GITHUB_ENV"
@@ -66,9 +72,12 @@ jobs:
           path: dist/*
 
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE == '1'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
           name: VPNX ${{ env.VERSION }}
           body_path: RELEASE_NOTES.md
           files: dist/*
