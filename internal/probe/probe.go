@@ -1,8 +1,10 @@
-// Package probe finds a TLS fingerprint that gets through the local network.
+// Package probe finds a transport and TLS fingerprint that get through the
+// local network.
 //
 // Some DPI systems drop particular ClientHello shapes (e.g. Chrome's large
-// post-quantum one). Before connecting, the client checks the server with the
-// fingerprint from the link and, if that fails, tries the others.
+// post-quantum one) or particular traffic patterns. Before connecting, the
+// client checks the server with the link's settings and, if that fails, tries
+// the other fingerprints and the XHTTP fallback transport.
 package probe
 
 import (
@@ -21,8 +23,8 @@ import (
 	"vpnx/internal/profile"
 )
 
-// Candidates are tried in this order after the link's own fingerprint.
-var Candidates = []string{"firefox", "safari", "chrome", "ios", "edge", "android", "randomized"}
+// Fingerprints are tried in this order after the link's own one.
+var Fingerprints = []string{"firefox", "safari", "chrome", "ios", "edge", "android", "randomized"}
 
 // TestHost and TestPort are fetched through the server to prove the tunnel works.
 var (
@@ -32,54 +34,69 @@ var (
 
 const timeout = 7 * time.Second
 
-// Pick returns a fingerprint that works for p (p.Fingerprint first) and whether
-// any did. sockopt is applied to the test connection (interface binding).
-func Pick(p *profile.Profile, sockopt map[string]any, logf func(string)) (string, bool) {
+// Pick returns the profile variant to use (transport and fingerprint) and
+// whether it passed the check. If nothing passes, p is returned unchanged.
+// sockopt is applied to the test connections (interface binding).
+func Pick(p *profile.Profile, sockopt map[string]any, logf func(string)) (*profile.Profile, bool) {
 	if p.Security != "reality" && p.Security != "tls" {
-		return p.Fingerprint, true
+		return p, true
 	}
-	first := p.Fingerprint
-	err := try(p, first, sockopt)
+	var all []*profile.Profile
+	for _, n := range p.Transports() {
+		seen := map[string]bool{}
+		for _, fp := range append([]string{p.Fingerprint}, Fingerprints...) {
+			if seen[fp] {
+				continue
+			}
+			seen[fp] = true
+			v := p.As(n)
+			v.Fingerprint = fp
+			all = append(all, v)
+		}
+	}
+	first := all[0]
+	err := try(first, sockopt)
 	if err == nil {
 		return first, true
 	}
-	logf("Проверка соединения с отпечатком " + first + " не прошла (" + err.Error() + "), подбираю другой")
+	logf("Проверка соединения (" + describe(first) + ") не прошла: " + err.Error() + ". Подбираю другой вариант")
 
-	var rest []string
-	for _, fp := range Candidates {
-		if fp != first {
-			rest = append(rest, fp)
-		}
+	rest := all[1:]
+	ok := make([]bool, len(rest))
+	done := make(chan int, len(rest))
+	for i, v := range rest {
+		go func(i int, v *profile.Profile) {
+			ok[i] = try(v, sockopt) == nil
+			done <- i
+		}(i, v)
 	}
-	type res struct {
-		fp  string
-		err error
-	}
-	ch := make(chan res, len(rest))
-	for _, fp := range rest {
-		go func(fp string) { ch <- res{fp, try(p, fp, sockopt)} }(fp)
-	}
-	ok := map[string]bool{}
 	for range rest {
-		r := <-ch
-		ok[r.fp] = r.err == nil
+		<-done
 	}
-	for _, fp := range rest {
-		if ok[fp] {
-			logf("Работает отпечаток " + fp)
-			return fp, true
+	for i, v := range rest {
+		if ok[i] {
+			logf("Работает: " + describe(v))
+			return v, true
 		}
 	}
-	logf("Ни один отпечаток не прошёл проверку — сервер недоступен или блокируется иначе")
-	return first, false
+	logf("Ни один вариант не прошёл проверку: сервер недоступен или блокируется по IP")
+	return p, false
 }
 
-func try(p *profile.Profile, fp string, sockopt map[string]any) error {
-	q := *p
-	q.Fingerprint = fp
+func describe(p *profile.Profile) string {
+	n := p.Network
+	if n == "tcp" {
+		n = "TCP"
+	} else if n == "xhttp" {
+		n = "XHTTP"
+	}
+	return n + ", отпечаток " + p.Fingerprint
+}
+
+func try(p *profile.Profile, sockopt map[string]any) error {
 	cfg, _ := json.Marshal(map[string]any{
 		"log":       map[string]any{"loglevel": "none"},
-		"outbounds": []any{q.Outbound("proxy", sockopt)},
+		"outbounds": []any{p.Outbound("proxy", sockopt)},
 	})
 	inst, err := engine.Start(cfg, "")
 	if err != nil {
@@ -114,21 +131,29 @@ func try(p *profile.Profile, fp string, sockopt map[string]any) error {
 	return err
 }
 
-var fpRe = regexp.MustCompile(`([?&])fp=[^&#]*`)
-
-// SetFingerprint returns link with its fp parameter set to fp.
-func SetFingerprint(link, fp string) string {
-	if fpRe.MatchString(link) {
-		return fpRe.ReplaceAllString(link, "${1}fp="+fp)
+// Remember returns link updated with the variant that worked (fp and, when the
+// server has an XHTTP fallback, the preferred transport).
+func Remember(link string, v *profile.Profile) string {
+	link = SetParam(link, "fp", v.Fingerprint)
+	if v.XPath != "" {
+		link = SetParam(link, "prefer", v.Network)
 	}
-	i := strings.IndexAny(link, "#")
+	return link
+}
+
+// SetParam returns link with query parameter key set to val.
+func SetParam(link, key, val string) string {
+	re := regexp.MustCompile(`([?&])` + regexp.QuoteMeta(key) + `=[^&#]*`)
+	if re.MatchString(link) {
+		return re.ReplaceAllString(link, "${1}"+key+"="+val)
+	}
 	frag := ""
-	if i >= 0 {
+	if i := strings.IndexByte(link, '#'); i >= 0 {
 		link, frag = link[:i], link[i:]
 	}
 	sep := "?"
 	if strings.Contains(link, "?") {
 		sep = "&"
 	}
-	return link + sep + "fp=" + fp + frag
+	return link + sep + key + "=" + val + frag
 }

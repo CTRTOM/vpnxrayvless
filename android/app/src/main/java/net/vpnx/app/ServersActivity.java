@@ -131,7 +131,7 @@ public class ServersActivity extends Activity {
         advBox.setVisibility(View.GONE);
         sni = Ui.input(this, "auto", false);
         sni.setText("auto");
-        advBox.addView(Ui.field(this, "Сайт для маскировки (SNI), auto — самый быстрый", sni));
+        advBox.addView(Ui.field(this, "Сайт для маскировки (SNI): auto — текущий, new — подобрать заново", sni));
         vpnPort = Ui.input(this, "443", false);
         vpnPort.setText("443");
         vpnPort.setInputType(InputType.TYPE_CLASS_NUMBER);

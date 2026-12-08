@@ -292,19 +292,19 @@ func (a *app) connect() {
 	}
 	a.setStatus("connecting", "")
 	a.log("Подключение к " + srv.Name + " (" + p.Address + ")")
-	linkFP := p.Fingerprint
+	orig := *p
 	t, err := startTunnel(p, st.Settings, a.dataDir, a.log)
 	if err != nil {
 		a.log("Ошибка: " + err.Error())
 		a.setStatus("error", err.Error())
 		return
 	}
-	if p.Fingerprint != linkFP {
-		// remember the working fingerprint in the server's link
+	if p.Fingerprint != orig.Fingerprint || p.Network != orig.Network {
+		// remember what worked in the server's link
 		a.store.update(func(st *State) {
 			for i := range st.Servers {
 				if st.Servers[i].ID == srv.ID {
-					st.Servers[i].Link = probe.SetFingerprint(st.Servers[i].Link, p.Fingerprint)
+					st.Servers[i].Link = probe.Remember(st.Servers[i].Link, p)
 				}
 			}
 		})

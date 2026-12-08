@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # VPNX server: Xray VLESS + REALITY + XTLS-Vision for Debian 12 (amd64/arm64).
 #
-#   install.sh install [--host IP] [--sni DOMAIN|auto] [--port 443] [--name NAME]
+#   install.sh install [--host IP] [--sni DOMAIN|auto|new] [--port 443] [--name NAME]
+#     auto: keep the saved camouflage site or choose one; new: choose again
 #   install.sh add NAME          add a user and print the link
 #   install.sh remove NAME|UUID  remove a user
 #   install.sh list              print all links
@@ -103,20 +104,56 @@ public_ip() {
 }
 
 # Prints "<ms> <domain>" when the site is usable as REALITY target.
+# With a second argument the certificate must also be valid for the domain.
 probe_sni() {
   local d=$1 t0 t1 out
   t0=$(date +%s%N)
-  out=$(timeout 6 openssl s_client -connect "$d:443" -servername "$d" -tls1_3 -alpn h2 -groups X25519 </dev/null 2>&1) || return 0
+  out=$(timeout 6 openssl s_client -connect "$d:443" -servername "$d" -verify_hostname "$d" -tls1_3 -alpn h2 -groups X25519 </dev/null 2>&1) || return 0
   t1=$(date +%s%N)
   grep -q 'TLSv1.3' <<<"$out" || return 0
   grep -q 'ALPN protocol: h2' <<<"$out" || return 0
+  [[ -z ${2:-} ]] || grep -q 'Verify return code: 0 ' <<<"$out" || return 0
   echo "$(((t1 - t0) / 1000000)) $d"
 }
 
+# Domains from the TLS certificates of servers next to this VPS (same /24).
+neighbour_domains() {
+  local ip=$1 base
+  [[ $ip =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$ ]] || return 0
+  base=${BASH_REMATCH[1]}
+  # shellcheck disable=SC2016
+  seq 1 254 | grep -vx "${BASH_REMATCH[2]}" |
+    xargs -P 64 -I{} bash -c 'timeout 4 openssl s_client -connect "$0:443" -tls1_3 -alpn h2 </dev/null 2>/dev/null |
+      openssl x509 -noout -ext subjectAltName 2>/dev/null' "$base.{}" |
+    grep -oE 'DNS:[A-Za-z0-9.-]+' | cut -d: -f2 | grep -v '^[*.]' | grep -E '\.[A-Za-z]{2,}$' | sort -u | head -60 || true
+}
+
+# Prints "<ms> <domain>" for neighbour domains that resolve into our /24 and are
+# valid REALITY targets: the camouflage then matches the server's own network.
+probe_neighbour() {
+  local d=$1 base=$2 addrs
+  addrs=$(getent ahostsv4 "$d" 2>/dev/null | awk '{print $1}' | sort -u)
+  grep -q "^${base//./\\.}\." <<<"$addrs" || return 0
+  probe_sni "$d" verify
+}
+
 pick_sni() {
-  log "testing camouflage sites from this server"
-  local results d
-  results=$(for d in "${SNI_CANDIDATES[@]}"; do probe_sni "$d" & done; wait)
+  local results='' d base=''
+  if [[ ${HOST:-} =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
+    base=${BASH_REMATCH[1]}
+    log "looking for camouflage sites next to this server ($base.0/24)"
+    local doms
+    doms=$(neighbour_domains "$HOST")
+    if [[ -n $doms ]]; then
+      results=$(for d in $doms; do probe_neighbour "$d" "$base" & done; wait)
+    fi
+  fi
+  if [[ -n $results ]]; then
+    log "found $(wc -l <<<"$results") site(s) in the same network"
+  else
+    log "testing well-known camouflage sites"
+    results=$(for d in "${SNI_CANDIDATES[@]}"; do probe_sni "$d" & done; wait)
+  fi
   [[ -n $results ]] || die "no camouflage site reachable over TLS 1.3 from this VPS"
   sort -n <<<"$results" | head -1 | cut -d' ' -f2
 }
@@ -137,6 +174,7 @@ SNI='$SNI'
 PRIVATE_KEY='$PRIVATE_KEY'
 PUBLIC_KEY='$PUBLIC_KEY'
 SHORT_IDS='$SHORT_IDS'
+XPATH='${XPATH:-}'
 EOF
   mv -f "$STATE.tmp" "$STATE"
 }
@@ -165,12 +203,18 @@ add_client() {
 }
 
 write_config() {
-  local clients='' first=1 id name sid sids='' tmp=${CONFIG%.json}.new.json
+  local clients='' xclients='' first=1 id name sid sids='' tmp=${CONFIG%.json}.new.json
+  # secret path of the XHTTP transport (older installs get one here)
+  if [[ ! ${XPATH:-} =~ ^/[a-f0-9]+$ ]]; then
+    XPATH=/$(openssl rand -hex 6)
+    save_state
+  fi
   while read -r id name; do
     [[ -n $id ]] || continue
-    ((first)) || clients+=","
+    ((first)) || { clients+=","; xclients+=","; }
     first=0
     clients+=$(printf '\n          {"id": "%s", "email": "%s", "flow": "xtls-rprx-vision"}' "$id" "$name")
+    xclients+=$(printf '\n          {"id": "%s", "email": "%s"}' "$id" "$name")
   done <"$CLIENTS"
   first=1
   IFS=, read -ra sid <<<"$SHORT_IDS"
@@ -192,7 +236,8 @@ write_config() {
       "settings": {
         "clients": [$clients
         ],
-        "decryption": "none"
+        "decryption": "none",
+        "fallbacks": [{"dest": "@vpnx-xhttp", "xver": 0}]
       },
       "streamSettings": {
         "network": "tcp",
@@ -209,6 +254,18 @@ write_config() {
         },
         "sockopt": {"tcpFastOpen": true, "tcpKeepAliveIdle": 300}
       },
+      "sniffing": {"enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true}
+    },
+    {
+      "tag": "vless-xhttp",
+      "listen": "@vpnx-xhttp",
+      "protocol": "vless",
+      "settings": {
+        "clients": [$xclients
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {"network": "xhttp", "xhttpSettings": {"path": "$XPATH"}},
       "sniffing": {"enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true}
     }
   ],
@@ -313,7 +370,7 @@ print_links() {
     [[ -n $id ]] || continue
     sid=${sids[i % ${#sids[@]}]}
     i=$((i + 1))
-    echo "VPNX-LINK $name vless://$id@$HOST:$PORT?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=firefox&pbk=$PUBLIC_KEY&sid=$sid&spx=$(urlenc "/")&type=tcp&headerType=none#$(urlenc "VPNX $name")"
+    echo "VPNX-LINK $name vless://$id@$HOST:$PORT?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=firefox&pbk=$PUBLIC_KEY&sid=$sid&spx=$(urlenc "/")&type=tcp&headerType=none&xpath=$(urlenc "$XPATH")#$(urlenc "VPNX $name")"
   done <"$CLIENTS"
 }
 
@@ -352,7 +409,10 @@ cmd_install() {
   if [[ $HOST == *:* && $HOST != \[* ]]; then HOST="[$HOST]"; fi
   # drop a broken value left by an earlier failed run
   [[ ${SNI:-} =~ ^[A-Za-z0-9.-]+$ ]] || SNI=''
-  if [[ $sni == auto ]]; then
+  if [[ $sni == new ]]; then
+    SNI=$(pick_sni)
+    [[ $SNI =~ ^[A-Za-z0-9.-]+$ ]] || die "cannot choose a camouflage site, pass --sni"
+  elif [[ $sni == auto ]]; then
     [[ -n $SNI ]] || SNI=$(pick_sni)
     [[ $SNI =~ ^[A-Za-z0-9.-]+$ ]] || die "cannot choose a camouflage site, pass --sni"
   else
@@ -369,7 +429,7 @@ cmd_install() {
   tune_network
   open_firewall
   restart_service
-  log "VLESS + REALITY + Vision is listening on TCP $PORT"
+  log "VLESS + REALITY + Vision (and XHTTP fallback) is listening on TCP $PORT"
   print_links
   echo "VPNX-OK"
 }

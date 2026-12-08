@@ -47,12 +47,13 @@ func androidRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	// pick a TLS fingerprint that passes this network's DPI; the app remembers it
-	linkFP := p.Fingerprint
-	p.Fingerprint, _ = probe.Pick(p, nil, func(s string) { fmt.Println(s) })
-	if p.Fingerprint != linkFP {
-		fmt.Println("FP " + p.Fingerprint)
+	// pick a transport and TLS fingerprint that pass this network's DPI;
+	// the app stores what worked in the link
+	v, _ := probe.Pick(p, nil, func(s string) { fmt.Println(s) })
+	if v.Fingerprint != p.Fingerprint || v.Network != p.Network {
+		fmt.Println("LINK " + probe.Remember(req.Link, v))
 	}
+	p = v
 	if err := geodata.Extract(*assets); err != nil {
 		return err
 	}

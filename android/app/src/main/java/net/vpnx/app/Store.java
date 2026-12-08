@@ -81,19 +81,10 @@ final class Store {
         return l.isEmpty() ? null : l.get(0);
     }
 
-    /** Stores the TLS fingerprint that worked for a server in its link. */
-    synchronized void setFingerprint(String id, String fp) {
-        if (!fp.matches("[a-z0-9]+")) return;
+    /** Replaces a server's link with the variant that worked (fp/prefer updated by the core). */
+    synchronized void setLink(String id, String link) {
         List<Server> list = servers();
-        for (Server s : list) {
-            if (!s.id.equals(id)) continue;
-            if (s.link.matches("(?s).*[?&]fp=[^&#]*.*")) s.link = s.link.replaceAll("([?&])fp=[^&#]*", "$1fp=" + fp);
-            else {
-                int h = s.link.indexOf('#');
-                String base = h < 0 ? s.link : s.link.substring(0, h), frag = h < 0 ? "" : s.link.substring(h);
-                s.link = base + (base.contains("?") ? "&" : "?") + "fp=" + fp + frag;
-            }
-        }
+        for (Server s : list) if (s.id.equals(id) && sameLink(s.link, link)) s.link = link;
         saveServers(list);
     }
 
@@ -106,9 +97,19 @@ final class Store {
     }
 
     /** Imports all vless:// links in text. Returns count of links found. */
-    /** Links that differ only in the TLS fingerprint (fp) are the same server. */
+    /** Same user on the same server (uuid@host:port): the newer link replaces the older one. */
     static boolean sameLink(String a, String b) {
-        return a.replaceAll("([?&])fp=[^&#]*", "$1").equals(b.replaceAll("([?&])fp=[^&#]*", "$1"));
+        return linkId(a).equals(linkId(b));
+    }
+
+    private static String linkId(String l) {
+        int i = l.length();
+        int q = l.indexOf('?'), h = l.indexOf('#');
+        if (q >= 0) i = Math.min(i, q);
+        if (h >= 0) i = Math.min(i, h);
+        l = l.substring(0, i);
+        if (l.endsWith("/")) l = l.substring(0, l.length() - 1);
+        return l.toLowerCase(java.util.Locale.ROOT);
     }
 
     int addLinks(String text, String sshHost, int sshPort, String sshUser) {

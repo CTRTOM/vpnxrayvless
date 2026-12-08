@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 
 	"vpnx/internal/profile"
@@ -139,11 +140,15 @@ func (s *store) addLinks(text string, ssh *Server) (int, error) {
 	return len(parsed), err
 }
 
-var fpRe = regexp.MustCompile(`([?&])fp=[^&#]*`)
+// sameLink reports whether two links are the same user on the same server
+// (uuid@host:port); the newer link then replaces the older one.
+func sameLink(a, b string) bool { return linkID(a) == linkID(b) }
 
-// sameLink reports whether two links differ at most in the fp parameter.
-func sameLink(a, b string) bool {
-	return fpRe.ReplaceAllString(a, "$1") == fpRe.ReplaceAllString(b, "$1")
+func linkID(l string) string {
+	if i := strings.IndexAny(l, "?#"); i >= 0 {
+		l = l[:i]
+	}
+	return strings.ToLower(strings.TrimSuffix(l, "/"))
 }
 
 func (st *State) has(id string) bool {

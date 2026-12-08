@@ -172,8 +172,8 @@ public class VpnxService extends VpnService {
                     String l;
                     while ((l = r.readLine()) != null) {
                         if (l.equals("STARTED")) continue;
-                        if (l.startsWith("FP ")) {
-                            new Store(VpnxService.this).setFingerprint(srv.id, l.substring(3).trim());
+                        if (l.startsWith("LINK vless://")) {
+                            new Store(VpnxService.this).setLink(srv.id, l.substring(5).trim());
                             continue;
                         }
                         VpnState.log(l);

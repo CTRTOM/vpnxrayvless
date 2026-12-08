@@ -76,8 +76,9 @@ func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string, logf func(
 	if err != nil {
 		return nil, err
 	}
-	// pick a TLS fingerprint that passes this network's DPI
-	p.Fingerprint, _ = probe.Pick(p, map[string]any{"interface": phys.name}, logf)
+	// pick a transport and TLS fingerprint that pass this network's DPI
+	v, _ := probe.Pick(p, map[string]any{"interface": phys.name}, logf)
+	*p = *v
 	assets := filepath.Join(dataDir, "assets")
 	if err := geodata.Extract(assets); err != nil {
 		return nil, err

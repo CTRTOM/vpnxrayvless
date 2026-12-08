@@ -31,6 +31,10 @@ type Profile struct {
 	Mode        string `json:"mode,omitempty"`
 	ServiceName string `json:"serviceName,omitempty"`
 	Encryption  string `json:"encryption,omitempty"`
+	// VPNX extensions: secret path of the XHTTP fallback on the same port and
+	// the transport that worked last time.
+	XPath  string `json:"xpath,omitempty"`
+	Prefer string `json:"prefer,omitempty"`
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -79,6 +83,11 @@ func Parse(link string) (*Profile, error) {
 		Mode:        q.Get("mode"),
 		ServiceName: q.Get("serviceName"),
 		Encryption:  q.Get("encryption"),
+		XPath:       q.Get("xpath"),
+		Prefer:      q.Get("prefer"),
+	}
+	if !strings.HasPrefix(p.XPath, "/") {
+		p.XPath = ""
 	}
 	if !uuidRe.MatchString(p.UUID) && len(p.UUID) > 30 {
 		return nil, errors.New("неверный UUID")
@@ -119,6 +128,26 @@ func Parse(link string) (*Profile, error) {
 		p.Name = host
 	}
 	return p, nil
+}
+
+// Transports lists the transports the server offers, the preferred one first.
+func (p *Profile) Transports() []string {
+	if p.Network != "tcp" || p.Security != "reality" || p.XPath == "" {
+		return []string{p.Network}
+	}
+	if p.Prefer == "xhttp" {
+		return []string{"xhttp", "tcp"}
+	}
+	return []string{"tcp", "xhttp"}
+}
+
+// As returns a copy of the profile that uses the given transport.
+func (p *Profile) As(network string) *Profile {
+	q := *p
+	if network == "xhttp" && p.Network == "tcp" && p.XPath != "" {
+		q.Network, q.Flow, q.Path, q.Mode, q.Host = "xhttp", "", p.XPath, "auto", ""
+	}
+	return &q
 }
 
 // IsIP reports whether the server address is an IP literal.
