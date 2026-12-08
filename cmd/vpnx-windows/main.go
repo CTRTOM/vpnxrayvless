@@ -22,6 +22,7 @@ import (
 
 	"vpnx/internal/deploy"
 	"vpnx/internal/engine"
+	"vpnx/internal/probe"
 	"vpnx/internal/profile"
 	"vpnx/internal/xcfg"
 )
@@ -291,11 +292,22 @@ func (a *app) connect() {
 	}
 	a.setStatus("connecting", "")
 	a.log("Подключение к " + srv.Name + " (" + p.Address + ")")
-	t, err := startTunnel(p, st.Settings, a.dataDir)
+	linkFP := p.Fingerprint
+	t, err := startTunnel(p, st.Settings, a.dataDir, a.log)
 	if err != nil {
 		a.log("Ошибка: " + err.Error())
 		a.setStatus("error", err.Error())
 		return
+	}
+	if p.Fingerprint != linkFP {
+		// remember the working fingerprint in the server's link
+		a.store.update(func(st *State) {
+			for i := range st.Servers {
+				if st.Servers[i].ID == srv.ID {
+					st.Servers[i].Link = probe.SetFingerprint(st.Servers[i].Link, p.Fingerprint)
+				}
+			}
+		})
 	}
 	a.mu.Lock()
 	a.tun = t

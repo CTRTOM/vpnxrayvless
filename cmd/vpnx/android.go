@@ -16,6 +16,7 @@ import (
 
 	"vpnx/internal/engine"
 	"vpnx/internal/geodata"
+	"vpnx/internal/probe"
 	"vpnx/internal/profile"
 	"vpnx/internal/xcfg"
 )
@@ -45,6 +46,12 @@ func androidRun(args []string) error {
 	p, err := profile.Parse(req.Link)
 	if err != nil {
 		return err
+	}
+	// pick a TLS fingerprint that passes this network's DPI; the app remembers it
+	linkFP := p.Fingerprint
+	p.Fingerprint, _ = probe.Pick(p, nil, func(s string) { fmt.Println(s) })
+	if p.Fingerprint != linkFP {
+		fmt.Println("FP " + p.Fingerprint)
 	}
 	if err := geodata.Extract(*assets); err != nil {
 		return err

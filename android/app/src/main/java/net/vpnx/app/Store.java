@@ -81,6 +81,22 @@ final class Store {
         return l.isEmpty() ? null : l.get(0);
     }
 
+    /** Stores the TLS fingerprint that worked for a server in its link. */
+    synchronized void setFingerprint(String id, String fp) {
+        if (!fp.matches("[a-z0-9]+")) return;
+        List<Server> list = servers();
+        for (Server s : list) {
+            if (!s.id.equals(id)) continue;
+            if (s.link.matches("(?s).*[?&]fp=[^&#]*.*")) s.link = s.link.replaceAll("([?&])fp=[^&#]*", "$1fp=" + fp);
+            else {
+                int h = s.link.indexOf('#');
+                String base = h < 0 ? s.link : s.link.substring(0, h), frag = h < 0 ? "" : s.link.substring(h);
+                s.link = base + (base.contains("?") ? "&" : "?") + "fp=" + fp + frag;
+            }
+        }
+        saveServers(list);
+    }
+
     static String newId() {
         byte[] b = new byte[6];
         new SecureRandom().nextBytes(b);

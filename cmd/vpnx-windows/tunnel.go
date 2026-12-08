@@ -20,6 +20,7 @@ import (
 
 	"vpnx/internal/engine"
 	"vpnx/internal/geodata"
+	"vpnx/internal/probe"
 	"vpnx/internal/profile"
 	"vpnx/internal/xcfg"
 )
@@ -70,11 +71,13 @@ type tunnel struct {
 	tunLUID   winipcfg.LUID
 }
 
-func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string) (*tunnel, error) {
+func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string, logf func(string)) (*tunnel, error) {
 	phys, err := defaultInterface()
 	if err != nil {
 		return nil, err
 	}
+	// pick a TLS fingerprint that passes this network's DPI
+	p.Fingerprint, _ = probe.Pick(p, map[string]any{"interface": phys.name}, logf)
 	assets := filepath.Join(dataDir, "assets")
 	if err := geodata.Extract(assets); err != nil {
 		return nil, err
