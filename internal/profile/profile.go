@@ -113,7 +113,7 @@ func Parse(link string) (*Profile, error) {
 		return nil, fmt.Errorf("режим защиты %q не поддерживается", p.Security)
 	}
 	if p.Fingerprint == "" {
-		p.Fingerprint = "chrome"
+		p.Fingerprint = "firefox"
 	}
 	if p.Name == "" {
 		p.Name = host

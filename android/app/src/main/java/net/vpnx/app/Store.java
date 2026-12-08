@@ -90,6 +90,11 @@ final class Store {
     }
 
     /** Imports all vless:// links in text. Returns count of links found. */
+    /** Links that differ only in the TLS fingerprint (fp) are the same server. */
+    static boolean sameLink(String a, String b) {
+        return a.replaceAll("([?&])fp=[^&#]*", "$1").equals(b.replaceAll("([?&])fp=[^&#]*", "$1"));
+    }
+
     int addLinks(String text, String sshHost, int sshPort, String sshUser) {
         if (text == null) return 0;
         Matcher m = LINK.matcher(text);
@@ -102,7 +107,7 @@ final class Store {
             if (u.getHost() == null || u.getUserInfo() == null) continue;
             n++;
             Server existing = null;
-            for (Server s : list) if (s.link.equals(link)) existing = s;
+            for (Server s : list) if (sameLink(s.link, link)) { s.link = link; existing = s; }
             if (existing == null) {
                 Server s = new Server();
                 s.id = newId();

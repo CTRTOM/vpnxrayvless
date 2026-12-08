@@ -117,7 +117,9 @@ func (s *store) addLinks(text string, ssh *Server) (int, error) {
 		for _, n := range parsed {
 			dup := false
 			for i := range st.Servers {
-				if st.Servers[i].Link == n.Link {
+				if sameLink(st.Servers[i].Link, n.Link) {
+					// same server, maybe with another TLS fingerprint: take the new link
+					st.Servers[i].Link = n.Link
 					dup = true
 				}
 			}
@@ -128,13 +130,20 @@ func (s *store) addLinks(text string, ssh *Server) (int, error) {
 		if st.Selected == "" || !st.has(st.Selected) {
 			st.Selected = parsed[0].ID
 			for _, x := range st.Servers {
-				if x.Link == parsed[0].Link {
+				if sameLink(x.Link, parsed[0].Link) {
 					st.Selected = x.ID
 				}
 			}
 		}
 	})
 	return len(parsed), err
+}
+
+var fpRe = regexp.MustCompile(`([?&])fp=[^&#]*`)
+
+// sameLink reports whether two links differ at most in the fp parameter.
+func sameLink(a, b string) bool {
+	return fpRe.ReplaceAllString(a, "$1") == fpRe.ReplaceAllString(b, "$1")
 }
 
 func (st *State) has(id string) bool {

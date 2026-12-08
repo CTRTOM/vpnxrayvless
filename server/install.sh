@@ -313,7 +313,7 @@ print_links() {
     [[ -n $id ]] || continue
     sid=${sids[i % ${#sids[@]}]}
     i=$((i + 1))
-    echo "VPNX-LINK $name vless://$id@$HOST:$PORT?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=chrome&pbk=$PUBLIC_KEY&sid=$sid&spx=$(urlenc "/")&type=tcp&headerType=none#$(urlenc "VPNX $name")"
+    echo "VPNX-LINK $name vless://$id@$HOST:$PORT?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=firefox&pbk=$PUBLIC_KEY&sid=$sid&spx=$(urlenc "/")&type=tcp&headerType=none#$(urlenc "VPNX $name")"
   done <"$CLIENTS"
 }
 
