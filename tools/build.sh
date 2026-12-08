@@ -1,41 +1,42 @@
 #!/usr/bin/env bash
-# Linux x86_64; runs from any directory.
+# Builds everything except the APK packaging step (needs Android SDK, see .github/workflows/build.yml).
+#   VERSION=1.0.0 tools/build.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-root=$PWD
-b=$root/.build
-mkdir -p dist "$b"
-python3 tools/fetch.py
-mkdir -p "$b/toolchain"
-tar -xzf "$b/go.tar.gz" -C "$b/toolchain"
-export PATH="$b/toolchain/go/bin:$PATH" GOCACHE="$b/go-cache" GOPATH="$b/gopath" GOMODCACHE="$b/go-mod" GOTOOLCHAIN=local GOFLAGS="-buildvcs=false -mod=readonly"
-unzip -qo "$b/buildtools.zip" -d "$b/sdk"
-sdk="$b/sdk/android-15"
-unzip -qo "$b/platform.zip" android-35/android.jar -d "$b/sdk"
-platform=$b/sdk/android-35/android.jar
-stage=$(mktemp -d "$b/build-XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-mkdir -p "$stage"/{classes,lib/arm64-v8a,assets,win}
-CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$stage/lib/arm64-v8a/libvpnxhelper.so" ./cmd/mobile
-unzip -p "$b/core.aar" jni/arm64-v8a/libgojni.so > "$stage/lib/arm64-v8a/libgojni.so"
-unzip -p "$b/core.aar" classes.jar > "$stage/core.jar"
-cp licenses/android-lib-xray.txt licenses/xray.txt "$stage/assets/"
-java -jar "$b/ecj.jar" -nowarn -1.8 -encoding UTF-8 -bootclasspath "$platform:$sdk/core-lambda-stubs.jar" -classpath "$stage/core.jar" -d "$stage/classes" android/src/net/vpnx/client/*.java
-(cd "$stage/classes" && zip -q -r "$stage/app.jar" .)
-"$sdk/d8" --min-api 30 --lib "$platform" --output "$stage" "$stage/app.jar" "$stage/core.jar"
-"$sdk/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml -A "$stage/assets" -o "$stage/base.apk"
-(cd "$stage" && zip -q base.apk classes.dex lib/arm64-v8a/*.so)
-"$sdk/zipalign" -f -p 4 "$stage/base.apk" "$stage/aligned.apk"
-if [[ ! -f $b/debug.p12 ]]; then
-  keytool -genkeypair -keystore "$b/debug.p12" -storetype PKCS12 -storepass android -alias vpnx-dev -keyalg RSA -keysize 3072 -validity 3650 -dname CN=VPNX-Development
+VERSION=${VERSION:-dev}
+XRAY_VERSION=26.3.27
+WINTUN_SHA256=${WINTUN_SHA256:-}
+mkdir -p dist .build
+export CGO_ENABLED=0
+LDFLAGS="-s -w -buildid= -X main.version=$VERSION"
+
+# wintun.dll from the official Xray Windows build (checksum-verified)
+if [[ ! -f cmd/vpnx-windows/wintun.dll ]]; then
+  url=https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/Xray-windows-64.zip
+  curl -fsSL -o .build/xray-win.zip "$url"
+  curl -fsSL -o .build/xray-win.zip.dgst "$url.dgst"
+  want=$(awk -F'= ' '/^SHA2-256=/{print $2}' .build/xray-win.zip.dgst)
+  got=$(sha256sum .build/xray-win.zip | cut -d' ' -f1)
+  [[ $want == "$got" ]] || { echo "checksum mismatch" >&2; exit 1; }
+  unzip -qo .build/xray-win.zip wintun.dll LICENSE-wintun.txt -d cmd/vpnx-windows/
 fi
-"$sdk/apksigner" sign --ks "$b/debug.p12" --ks-pass pass:android --out "$stage/VPNX-arm64.apk" "$stage/aligned.apk"
-"$sdk/apksigner" verify "$stage/VPNX-arm64.apk"
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o "$stage/win/VPNX.exe" ./windows
-unzip -q "$b/windows.zip" xray.exe wintun.dll LICENSE LICENSE-Wintun -d "$stage/win"
-(cd "$stage/win" && zip -q "$stage/VPNX-windows-x64.zip" *)
-mv "$stage/VPNX-arm64.apk" "$stage/VPNX-windows-x64.zip" dist/
-zip -q "$stage/VPNX-installer.zip" deploy.py server/configure.py server/install.sh server/vpnxray.service README.md
-mv "$stage/VPNX-installer.zip" dist/
-(cd dist && zip -q -0 "$stage/VPNX-0.2.0-Android-Windows.zip" VPNX-arm64.apk VPNX-windows-x64.zip)
-mv "$stage/VPNX-0.2.0-Android-Windows.zip" dist/
+
+# Windows resources (icon, admin manifest, version)
+(cd cmd/vpnx-windows && go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 \
+  --file-version "${VERSION#v}.0" --product-version "${VERSION#v}.0" 2>/dev/null || \
+  go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64)
+
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS -H windowsgui" -o .build/win/VPNX.exe ./cmd/vpnx-windows
+cp cmd/vpnx-windows/wintun.dll .build/win/
+[[ -f cmd/vpnx-windows/LICENSE-wintun.txt ]] && cp cmd/vpnx-windows/LICENSE-wintun.txt .build/win/
+cp LICENSE .build/win/LICENSE.txt
+(cd .build/win && rm -f ../../dist/VPNX-$VERSION-windows-x64.zip && zip -q -9 ../../dist/VPNX-$VERSION-windows-x64.zip *)
+
+# Android helper (Xray + SSH installer), shipped inside the APK as libvpnx.so
+mkdir -p android/app/src/main/jniLibs/arm64-v8a
+GOOS=android GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o android/app/src/main/jniLibs/arm64-v8a/libvpnx.so ./cmd/vpnx
+
+# Command-line tool
+GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/vpnx-$VERSION-linux-amd64 ./cmd/vpnx
+cp server/install.sh dist/vpnx-server-install.sh
+ls -la dist

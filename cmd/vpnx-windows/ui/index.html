@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>VPNX</title>
+<style>
+:root{--bg:#0f1218;--panel:#171b24;--panel2:#1e2330;--line:#2a3040;--text:#e7eaf0;--muted:#8a93a6;--accent:#4f8cff;--ok:#2ecc71;--warn:#f5a524;--err:#ff5d5d}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif;user-select:none}
+input,textarea,select,button{font:inherit;color:inherit}
+.app{display:flex;height:100%}
+nav{width:210px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 10px}
+.brand{font-size:20px;font-weight:700;padding:0 10px 18px;letter-spacing:.5px}
+.brand span{color:var(--accent)}
+nav button{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;margin-bottom:4px;border:0;border-radius:8px;background:none;text-align:left;cursor:pointer;color:var(--muted)}
+nav button:hover{background:var(--panel2);color:var(--text)}
+nav button.active{background:var(--panel2);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+nav .ver{margin-top:auto;font-size:11px;color:var(--muted);padding:0 10px}
+main{flex:1;overflow:auto;padding:26px 32px}
+section{display:none;max-width:860px}
+section.active{display:block}
+h1{font-size:22px;margin:0 0 18px}
+h2{font-size:15px;margin:22px 0 10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+label.f{display:block;margin-bottom:12px}
+label.f>span{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+input[type=text],input[type=password],input[type=number],textarea,select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 11px;outline:none;user-select:text}
+input:focus,textarea:focus,select:focus{border-color:var(--accent)}
+textarea{min-height:110px;resize:vertical;font-family:Consolas,monospace;font-size:13px}
+.btn{border:0;border-radius:8px;padding:9px 16px;background:var(--accent);color:#fff;cursor:pointer;font-weight:600}
+.btn:hover{filter:brightness(1.1)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.sec{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.btn.danger{background:#3a1d22;color:#ff9a9a;border:1px solid #5a2a30}
+.btn.small{padding:5px 10px;font-weight:500;font-size:13px}
+.hero{display:flex;flex-direction:column;align-items:center;padding:30px 0 10px}
+.power{width:170px;height:170px;border-radius:50%;border:0;cursor:pointer;background:radial-gradient(circle at 50% 35%,#2a3142,#1a1f2b);box-shadow:0 0 0 6px #232939,0 10px 40px #0008;display:flex;align-items:center;justify-content:center;transition:.25s}
+.power svg{width:64px;height:64px;stroke:var(--muted);transition:.25s}
+.power.on{box-shadow:0 0 0 6px #1d4d36,0 0 50px #2ecc7155}
+.power.on svg{stroke:var(--ok)}
+.power.connecting{animation:pulse 1.2s infinite}
+.power.connecting svg{stroke:var(--warn)}
+@keyframes pulse{50%{box-shadow:0 0 0 12px #f5a52422,0 10px 40px #0008}}
+.status{font-size:20px;margin-top:22px;font-weight:600}
+.sub{color:var(--muted);margin-top:4px;text-align:center;max-width:560px}
+.err{color:var(--err)}
+.pill{display:inline-block;padding:2px 9px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);font-size:12px;color:var(--muted)}
+.srv{display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);margin-bottom:8px}
+.srv.sel{border-color:var(--accent)}
+.srv .n{font-weight:600}
+.srv .a{color:var(--muted);font-size:12px}
+.radio{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.radio label,.check{display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--panel2)}
+.radio label:has(input:checked){border-color:var(--accent)}
+.radio small,.check small{display:block;color:var(--muted)}
+input[type=radio],input[type=checkbox]{accent-color:var(--accent);margin-top:3px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{background:var(--panel2);border:1px solid var(--line);padding:4px 6px 4px 11px;border-radius:20px;display:flex;align-items:center;gap:6px}
+.chip button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1}
+.log{background:#0a0c10;border:1px solid var(--line);border-radius:8px;padding:12px;font-family:Consolas,monospace;font-size:12px;height:260px;overflow:auto;white-space:pre-wrap;user-select:text}
+.modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:10}
+.modal.show{display:flex}
+.modal .card{width:520px;max-height:80vh;overflow:auto}
+.plist{max-height:340px;overflow:auto;margin:10px 0}
+.plist div{padding:7px 10px;border-radius:6px;cursor:pointer}
+.plist div:hover{background:var(--panel2)}
+.hint{color:var(--muted);font-size:12.5px}
+.tabs2{display:flex;gap:6px;margin-bottom:12px}
+.tabs2 button{flex:1}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#232939;border:1px solid var(--line);padding:10px 18px;border-radius:8px;opacity:0;transition:.3s;pointer-events:none}
+.toast.show{opacity:1}
+code{background:var(--panel2);padding:1px 6px;border-radius:4px;font-family:Consolas,monospace;user-select:text}
+details summary{cursor:pointer;color:var(--muted);margin:6px 0 10px}
+</style>
+</head>
+<body>
+<div class="app">
+<nav>
+  <div class="brand">VPN<span>X</span></div>
+  <button data-tab="home" class="active">⏻ Подключение</button>
+  <button data-tab="servers">🖧 Серверы</button>
+  <button data-tab="split">⇄ Раздельный туннель</button>
+  <button data-tab="logs">≡ Журнал</button>
+  <div class="ver">{{VERSION}}</div>
+</nav>
+<main>
+
+<section id="home" class="active">
+  <div class="hero">
+    <button class="power" id="power" title="Подключить / отключить">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+    </button>
+    <div class="status" id="statusText">Отключено</div>
+    <div class="sub" id="statusSub"></div>
+  </div>
+  <div class="card">
+    <label class="f"><span>Сервер</span><select id="serverSelect"></select></label>
+    <div class="row"><span class="pill" id="modeSummary"></span><span class="pill" id="appSummary"></span></div>
+  </div>
+</section>
+
+<section id="servers">
+  <h1>Серверы</h1>
+  <div id="serverList"></div>
+  <div class="card">
+    <div class="tabs2">
+      <button class="btn" id="tabInstall">Установить на VPS</button>
+      <button class="btn sec" id="tabImport">Добавить по ссылке</button>
+    </div>
+    <div id="paneImport" style="display:none">
+      <label class="f"><span>Ссылки vless:// (по одной на строку)</span><textarea id="importText" placeholder="vless://..."></textarea></label>
+      <div class="row"><button class="btn" id="importBtn">Добавить</button><button class="btn sec" id="pasteBtn">Вставить из буфера</button></div>
+    </div>
+    <div id="paneInstall">
+      <p class="hint">VPNX подключится к серверу по SSH и сам установит Xray (VLESS + REALITY + XTLS-Vision) на Debian 12. Пароль и ключ не сохраняются.</p>
+      <div class="row">
+        <label class="f grow"><span>IP-адрес VPS</span><input type="text" id="sshHost" placeholder="203.0.113.10"></label>
+        <label class="f" style="width:110px"><span>Порт SSH</span><input type="number" id="sshPort" value="22"></label>
+        <label class="f" style="width:150px"><span>Пользователь</span><input type="text" id="sshUser" value="root"></label>
+      </div>
+      <div class="radio" style="flex-direction:row">
+        <label class="grow"><input type="radio" name="auth" value="password" checked> Пароль</label>
+        <label class="grow"><input type="radio" name="auth" value="key"> Приватный ключ</label>
+      </div>
+      <div id="authPassword"><label class="f"><span>Пароль</span><input type="password" id="sshPassword"></label></div>
+      <div id="authKey" style="display:none">
+        <label class="f"><span>Приватный ключ (OpenSSH / PEM)</span><textarea id="sshKey" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+        <div class="row" style="margin-bottom:12px"><label class="btn sec small">Загрузить из файла…<input type="file" id="keyFile" hidden></label></div>
+        <label class="f"><span>Парольная фраза ключа (если есть)</span><input type="password" id="sshPassphrase"></label>
+        <label class="f"><span>Пароль sudo (если пользователь не root)</span><input type="password" id="sshSudo"></label>
+      </div>
+      <details><summary>Дополнительно</summary>
+        <div class="row">
+          <label class="f grow"><span>Сайт для маскировки (SNI). auto — выбрать самый быстрый</span><input type="text" id="sni" value="auto"></label>
+          <label class="f" style="width:120px"><span>Порт VPN</span><input type="number" id="vpnPort" value="443"></label>
+          <label class="f" style="width:170px"><span>Имя пользователя</span><input type="text" id="clientName" value="default"></label>
+        </div>
+      </details>
+      <div class="row">
+        <button class="btn" id="installBtn">Установить</button>
+        <button class="btn sec" data-action="add">Добавить пользователя</button>
+        <button class="btn sec" data-action="list">Получить ссылки</button>
+        <button class="btn sec" data-action="remove">Удалить пользователя</button>
+        <button class="btn danger" data-action="uninstall">Удалить VPN с сервера</button>
+      </div>
+      <div class="log" id="deployLog" style="margin-top:14px;height:200px;display:none"></div>
+    </div>
+  </div>
+</section>
+
+<section id="split">
+  <h1>Раздельный туннель</h1>
+  <div class="card">
+    <h2 style="margin-top:0">Сайты</h2>
+    <div class="radio">
+      <label><input type="radio" name="siteMode" value="all"><div>Весь трафик через VPN<small>Кроме сайтов из списка исключений</small></div></label>
+      <label><input type="radio" name="siteMode" value="selected"><div>Только выбранные сайты через VPN<small>Остальное идёт напрямую</small></div></label>
+    </div>
+    <div id="siteAll">
+      <label class="check"><input type="checkbox" id="ruDirect"><div>Российские сайты напрямую<small>.ru, .рф, .su, Госуслуги, банки, Яндекс, VK и IP-адреса РФ — без VPN</small></div></label>
+      <label class="f" style="margin-top:12px"><span>Не через VPN (домены, IP, подсети — по одному на строку)</span><textarea id="directList" placeholder="example.com&#10;192.168.0.0/16"></textarea></label>
+    </div>
+    <div id="siteSel">
+      <label class="check"><input type="checkbox" id="blockedPreset"><div>Сайты, заблокированные в РФ<small>Обновляемый список: YouTube, Instagram, Telegram, Discord, X, ChatGPT и др.</small></div></label>
+      <label class="f" style="margin-top:12px"><span>Через VPN (домены, IP, подсети — по одному на строку)</span><textarea id="proxyList" placeholder="youtube.com&#10;openai.com"></textarea></label>
+    </div>
+    <p class="hint">Домен включает поддомены: <code>google.com</code> → <code>mail.google.com</code>. Можно вставлять адреса страниц целиком.</p>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Программы</h2>
+    <div class="radio">
+      <label><input type="radio" name="appMode" value="all"><div>Все программы</div></label>
+      <label><input type="radio" name="appMode" value="include"><div>Только выбранные программы используют VPN<small>Остальные программы работают напрямую</small></div></label>
+      <label><input type="radio" name="appMode" value="exclude"><div>Выбранные программы работают без VPN</div></label>
+    </div>
+    <div id="appBox">
+      <div class="chips" id="appChips"></div>
+      <div class="row">
+        <input type="text" id="appInput" class="grow" placeholder="chrome.exe" style="width:auto">
+        <button class="btn sec small" id="appAdd">Добавить</button>
+        <label class="btn sec small">Выбрать .exe…<input type="file" id="appFile" accept=".exe" hidden></label>
+        <button class="btn sec small" id="appRunning">Из запущенных…</button>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <label class="check"><input type="checkbox" id="blockAds"><div>Блокировать рекламу и трекеры</div></label>
+    <label class="check" style="margin-top:8px"><input type="checkbox" id="ipv6"><div>IPv6 через VPN<small>Включайте, только если у VPS есть IPv6</small></div></label>
+  </div>
+  <button class="btn" id="saveSplit">Сохранить</button> <span class="hint" id="saveHint"></span>
+</section>
+
+<section id="logs">
+  <h1>Журнал</h1>
+  <div class="log" id="appLog" style="height:420px"></div>
+  <div class="row" style="margin-top:10px"><button class="btn sec" id="openXrayLog">Открыть журнал Xray</button></div>
+</section>
+</main>
+</div>
+
+<div class="modal" id="hostModal"><div class="card">
+  <h1 style="font-size:18px">Проверка сервера</h1>
+  <p id="hostText"></p>
+  <p><code id="hostFp"></code></p>
+  <p class="hint">Сравните с отпечатком в консоли хостера: <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code></p>
+  <div class="row"><button class="btn" id="hostYes">Подтвердить</button><button class="btn sec" id="hostNo">Отмена</button></div>
+</div></div>
+
+<div class="modal" id="procModal"><div class="card">
+  <h1 style="font-size:18px">Запущенные программы</h1>
+  <input type="text" id="procSearch" placeholder="Поиск">
+  <div class="plist" id="procList"></div>
+  <button class="btn sec" id="procClose">Закрыть</button>
+</div></div>
+
+<div class="modal" id="promptModal"><div class="card">
+  <h1 style="font-size:18px" id="promptTitle"></h1>
+  <input type="text" id="promptInput">
+  <div class="row" style="margin-top:12px"><button class="btn" id="promptOk">OK</button><button class="btn sec" id="promptCancel">Отмена</button></div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+let S = {state:{servers:[],settings:{}}, status:{status:'off'}};
+let apps = [];
+let pendingDeploy = null;
+
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),2600)}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function prompt2(title, value){return new Promise(res=>{$('#promptTitle').textContent=title;$('#promptInput').value=value||'';$('#promptModal').classList.add('show');$('#promptInput').focus();
+  $('#promptOk').onclick=()=>{$('#promptModal').classList.remove('show');res($('#promptInput').value.trim())};
+  $('#promptCancel').onclick=()=>{$('#promptModal').classList.remove('show');res(null)}})}
+
+$$('nav button').forEach(b=>b.onclick=()=>{$$('nav button').forEach(x=>x.classList.remove('active'));b.classList.add('active');$$('section').forEach(s=>s.classList.toggle('active',s.id===b.dataset.tab))});
+
+async function refresh(){ S = await api_state(); render(); }
+
+function render(){
+  const st = S.state, srv = st.servers||[];
+  const sel = $('#serverSelect');
+  sel.innerHTML = srv.length ? srv.map(s=>`<option value="${s.id}" ${s.id===st.selected?'selected':''}>${esc(s.name)} — ${esc(s.address)}</option>`).join('') : '<option>Нет серверов</option>';
+  $('#serverList').innerHTML = srv.map(s=>`<div class="srv ${s.id===st.selected?'sel':''}">
+    <div class="grow"><div class="n">${esc(s.name)}</div><div class="a">${esc(s.address)}${s.sshHost?' · SSH '+esc(s.sshUser||'root')+'@'+esc(s.sshHost):''}</div></div>
+    ${s.id===st.selected?'<span class="pill">выбран</span>':`<button class="btn sec small" onclick="selectSrv('${s.id}')">Выбрать</button>`}
+    <button class="btn sec small" onclick="copyLink('${s.id}')">Копировать ссылку</button>
+    <button class="btn sec small" onclick="renameSrv('${s.id}')">Переименовать</button>
+    ${s.sshHost?`<button class="btn sec small" onclick="manageSrv('${s.id}')">SSH</button>`:''}
+    <button class="btn danger small" onclick="deleteSrv('${s.id}')">✕</button></div>`).join('') || '<div class="card hint">Серверов пока нет. Установите VPN на свой VPS или добавьте ссылку vless://</div>';
+  renderStatus();
+  const se = st.settings||{};
+  $('#modeSummary').textContent = se.siteMode==='selected' ? 'Через VPN: только выбранные сайты' : (se.ruDirect ? 'Через VPN: всё, кроме российских сайтов' : 'Через VPN: весь трафик');
+  $('#appSummary').textContent = se.appMode==='include' ? `Программы: только ${ (se.apps||[]).length } выбранных` : se.appMode==='exclude' ? `Программы: ${(se.apps||[]).length} в исключениях` : 'Программы: все';
+}
+
+function renderSettings(){
+  const se = S.state.settings||{};
+  $$('input[name=siteMode]').forEach(r=>r.checked = r.value===(se.siteMode||'all'));
+  $$('input[name=appMode]').forEach(r=>r.checked = r.value===(se.appMode||'all'));
+  $('#ruDirect').checked = !!se.ruDirect; $('#blockedPreset').checked = !!se.blockedPreset;
+  $('#directList').value = (se.directList||[]).join('\n'); $('#proxyList').value = (se.proxyList||[]).join('\n');
+  $('#blockAds').checked = !!se.blockAds; $('#ipv6').checked = !!se.ipv6;
+  apps = [...(se.apps||[])]; renderApps(); syncSplit();
+}
+function syncSplit(){
+  const m = $('input[name=siteMode]:checked')?.value||'all';
+  $('#siteAll').style.display = m==='all'?'':'none'; $('#siteSel').style.display = m==='selected'?'':'none';
+  $('#appBox').style.display = ($('input[name=appMode]:checked')?.value||'all')==='all'?'none':'';
+}
+$$('input[name=siteMode],input[name=appMode]').forEach(r=>r.onchange=syncSplit);
+function renderApps(){ $('#appChips').innerHTML = apps.map((a,i)=>`<span class="chip">${esc(a)}<button onclick="apps.splice(${i},1);renderApps()">×</button></span>`).join('') || '<span class="hint">Список пуст</span>'; }
+function addApp(n){ n=(n||'').trim(); if(!n) return; if(!/\.exe$/i.test(n) && !n.includes('/') && !n.includes('\\')) n+='.exe'; if(!apps.some(a=>a.toLowerCase()===n.toLowerCase())) apps.push(n); renderApps(); }
+$('#appAdd').onclick=()=>{addApp($('#appInput').value);$('#appInput').value=''};
+$('#appInput').onkeydown=e=>{if(e.key==='Enter'){addApp(e.target.value);e.target.value=''}};
+$('#appFile').onchange=e=>{const f=e.target.files[0]; if(f) addApp(f.name); e.target.value=''};
+let procs=[];
+function renderProcs(){const q=$('#procSearch').value.toLowerCase();$('#procList').innerHTML=procs.filter(p=>p.toLowerCase().includes(q)).map(p=>`<div onclick="addApp('${esc(p)}');toast('Добавлено: ${esc(p)}')">${esc(p)}</div>`).join('')}
+$('#appRunning').onclick=async()=>{procs=await api_processes()||[];$('#procSearch').value='';renderProcs();$('#procModal').classList.add('show')};
+$('#procSearch').oninput=renderProcs; $('#procClose').onclick=()=>$('#procModal').classList.remove('show');
+
+$('#saveSplit').onclick=async()=>{
+  const lines = id=>$(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const s = {siteMode:$('input[name=siteMode]:checked').value, ruDirect:$('#ruDirect').checked, directList:lines('#directList'),
+    blockedPreset:$('#blockedPreset').checked, proxyList:lines('#proxyList'), appMode:$('input[name=appMode]:checked').value, apps,
+    ipv6:$('#ipv6').checked, blockAds:$('#blockAds').checked};
+  if(s.appMode!=='all' && !apps.length){toast('Добавьте хотя бы одну программу');return}
+  try{await api_saveSettings(s); await refresh(); toast(S.status.status==='on'?'Сохранено, переподключение…':'Сохранено')}catch(e){toast('Ошибка: '+e)}
+};
+
+function renderStatus(){
+  const st = S.status, p = $('#power');
+  p.className = 'power ' + (st.status==='on'?'on':st.status==='connecting'?'connecting':'');
+  const t = {on:'Подключено',connecting:'Подключение…',off:'Отключено',error:'Ошибка'}[st.status]||st.status;
+  $('#statusText').textContent = t; $('#statusText').className = 'status' + (st.status==='error'?' err':'');
+  let sub='';
+  if(st.status==='error') sub = st.error;
+  else if(st.status==='on'){ const s=(S.state.servers||[]).find(x=>x.id===st.connected); sub = (s?s.name+' · ':'') + uptime(st.since); }
+  else if(!(S.state.servers||[]).length) sub = 'Сначала добавьте сервер на вкладке «Серверы»';
+  $('#statusSub').textContent = sub;
+}
+function uptime(ms){ if(!ms) return ''; let s=Math.floor((Date.now()-ms)/1000); const h=Math.floor(s/3600); s%=3600; const m=Math.floor(s/60); s%=60; return `${h?h+' ч ':''}${m} мин ${s} с`; }
+setInterval(()=>{ if(S.status.status==='on') renderStatus() },1000);
+
+$('#power').onclick=()=>{ if(S.status.status==='on'||S.status.status==='connecting') api_disconnect(); else api_connect(); };
+$('#serverSelect').onchange=async e=>{await api_select(e.target.value); refresh()};
+async function selectSrv(id){await api_select(id); refresh()}
+async function copyLink(id){const s=S.state.servers.find(x=>x.id===id); await api_copy(s.link); toast('Ссылка скопирована')}
+async function renameSrv(id){const s=S.state.servers.find(x=>x.id===id); const n=await prompt2('Название сервера', s.name); if(n){await api_rename(id,n); refresh()}}
+async function deleteSrv(id){const s=S.state.servers.find(x=>x.id===id); if(confirm('Удалить «'+s.name+'» из списка? На сервере ничего не изменится.')){await api_delete(id); refresh()}}
+function manageSrv(id){const s=S.state.servers.find(x=>x.id===id); $('#sshHost').value=s.sshHost; $('#sshPort').value=s.sshPort||22; $('#sshUser').value=s.sshUser||'root'; showInstall(); $('#sshPassword').focus(); toast('Введите пароль или ключ и выберите действие')}
+
+function showInstall(){$('#paneInstall').style.display='';$('#paneImport').style.display='none';$('#tabInstall').className='btn';$('#tabImport').className='btn sec'}
+$('#tabInstall').onclick=showInstall;
+$('#tabImport').onclick=()=>{$('#paneInstall').style.display='none';$('#paneImport').style.display='';$('#tabInstall').className='btn sec';$('#tabImport').className='btn'};
+$('#pasteBtn').onclick=async()=>{$('#importText').value=await api_paste()};
+$('#importBtn').onclick=async()=>{try{const n=await api_import($('#importText').value);toast('Добавлено серверов: '+n);$('#importText').value='';refresh()}catch(e){toast('Ошибка: '+e)}};
+$$('input[name=auth]').forEach(r=>r.onchange=()=>{const k=$('input[name=auth]:checked').value==='key';$('#authKey').style.display=k?'':'none';$('#authPassword').style.display=k?'none':''});
+$('#keyFile').onchange=e=>{const f=e.target.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=()=>{$('#sshKey').value=rd.result}; rd.readAsText(f); e.target.value=''};
+
+function sshReq(action){
+  const key = $('input[name=auth]:checked').value==='key';
+  return {host:$('#sshHost').value.trim(), port:+$('#sshPort').value||22, user:$('#sshUser').value.trim()||'root',
+    password: key ? $('#sshSudo').value : $('#sshPassword').value, key: key ? $('#sshKey').value : '', passphrase: key ? $('#sshPassphrase').value : '',
+    action, sni:$('#sni').value.trim()||'auto', vpnPort:+$('#vpnPort').value||443, name:$('#clientName').value.trim()};
+}
+function dlog(t){const l=$('#deployLog');l.style.display='';l.textContent+=t+'\n';l.scrollTop=l.scrollHeight}
+function busy(b){$$('#paneInstall .btn').forEach(x=>{ if(x.tagName==='BUTTON') x.disabled=b })}
+async function startAction(action){
+  const r = sshReq(action);
+  if(!r.host){toast('Введите IP-адрес сервера');return}
+  if(!r.password && !r.key){toast('Введите пароль или ключ');return}
+  if(action==='add'||action==='remove'){ const n=await prompt2(action==='add'?'Имя нового пользователя (латиница, цифры)':'Имя или UUID пользователя для удаления', action==='add'?'phone':''); if(!n) return; r.name=n; }
+  if(action==='uninstall' && !confirm('Удалить VPN с сервера '+r.host+'? Все пользователи перестанут подключаться.')) return;
+  if(action==='install' && r.name==='') r.name='default';
+  $('#deployLog').textContent=''; dlog('Проверка ключа сервера…'); busy(true);
+  pendingDeploy = r; api_hostkey(r);
+}
+$('#installBtn').onclick=()=>startAction('install');
+$$('[data-action]').forEach(b=>b.onclick=()=>startAction(b.dataset.action));
+$('#hostYes').onclick=()=>{$('#hostModal').classList.remove('show'); runDeploy()};
+$('#hostNo').onclick=()=>{$('#hostModal').classList.remove('show'); busy(false); dlog('Отменено'); pendingDeploy=null};
+function runDeploy(){ if(!pendingDeploy) return; api_deploy(pendingDeploy); }
+
+const actionDone = {install:'VPN установлен', add:'Пользователь добавлен', list:'Ссылки получены', remove:'Пользователь удалён', uninstall:'VPN удалён с сервера', status:'Готово'};
+window.onGoEvent = ev => {
+  const d = ev.data;
+  switch(ev.type){
+    case 'status': S.status = d; renderStatus(); render(); break;
+    case 'log': { const l=$('#appLog'); l.textContent += d+'\n'; l.scrollTop=l.scrollHeight; break; }
+    case 'hostkey':
+      if(!pendingDeploy) break;
+      if(d.error){ dlog('Ошибка: '+d.error); busy(false); pendingDeploy=null; break; }
+      pendingDeploy.fingerprint = d.fingerprint;
+      if(d.known){ dlog('Ключ сервера совпадает с сохранённым'); runDeploy(); break; }
+      $('#hostText').innerHTML = d.changed ? '<b class="err">Внимание: ключ сервера изменился!</b> Если вы не переустанавливали ОС на VPS, возможна атака. Отпечаток:' : 'Первое подключение к серверу. Отпечаток ключа SSH:';
+      $('#hostFp').textContent = d.fingerprint; $('#hostModal').classList.add('show'); break;
+    case 'deploylog': dlog(d); break;
+    case 'deploydone':
+      busy(false);
+      if(d.error){ dlog('✖ '+d.error); toast('Ошибка: '+d.error); break; }
+      for(const l of (d.links||[])) dlog('\n'+l.name+':\n'+l.url);
+      dlog('✔ '+(actionDone[d.action]||'Готово') + (d.added?` — добавлено серверов: ${d.added}`:''));
+      toast(actionDone[d.action]||'Готово');
+      $('#sshPassword').value=''; $('#sshPassphrase').value=''; $('#sshSudo').value='';
+      refresh(); break;
+  }
+};
+$('#openXrayLog').onclick=()=>api_openLog();
+
+(async()=>{ await refresh(); renderSettings(); $('#appLog').textContent=(S.logs||[]).join('\n'); })();
+</script>
+</body>
+</html>

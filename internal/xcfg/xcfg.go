@@ -1,0 +1,332 @@
+// Package xcfg builds the client-side Xray configuration with split tunnelling.
+package xcfg
+
+import (
+	"encoding/json"
+	"net"
+	"net/netip"
+	"strings"
+
+	"vpnx/internal/profile"
+)
+
+// Addresses used inside the tunnel.
+const (
+	TunName  = "VPNX"
+	TunIPv4  = "172.19.0.1"
+	TunMask4 = 30
+	TunIPv6  = "fdfe:dcba:9876::1"
+	TunMask6 = 126
+	TunDNS   = "172.19.0.2"
+	TunMTU   = 1500
+
+	proxyDNS  = "https://1.1.1.1/dns-query"
+	directDNS = "https://8.8.8.8/dns-query"
+)
+
+// Settings describe what goes through the VPN. Shared by the Android and Windows apps.
+type Settings struct {
+	// SiteMode: "all" — everything through VPN except DirectList (+ Russian sites if RuDirect);
+	// "selected" — only ProxyList (+ sites blocked in Russia if BlockedPreset) through VPN.
+	SiteMode      string   `json:"siteMode"`
+	RuDirect      bool     `json:"ruDirect"`
+	DirectList    []string `json:"directList"`
+	BlockedPreset bool     `json:"blockedPreset"`
+	ProxyList     []string `json:"proxyList"`
+	// AppMode: "all", "include" (only Apps use VPN), "exclude" (Apps bypass VPN).
+	// On Android it is applied by VpnService, on Windows by process rules.
+	AppMode  string   `json:"appMode"`
+	Apps     []string `json:"apps"`
+	IPv6     bool     `json:"ipv6"`
+	BlockAds bool     `json:"blockAds"`
+}
+
+// Defaults returns the default settings.
+func Defaults() Settings {
+	return Settings{SiteMode: "all", AppMode: "all", RuDirect: true, BlockedPreset: true}
+}
+
+// Options describe the platform.
+type Options struct {
+	Platform    string // "android", "windows", "socks"
+	Interface   string // windows: physical interface to bind outgoing sockets to
+	SocksListen string // socks: host:port
+	LogLevel    string
+	LogFile     string // error log file (empty: stdout)
+}
+
+var (
+	ruDirectDomains = []string{
+		"geosite:category-ru", "geosite:category-gov-ru", "geosite:ru-available-only-inside",
+		"geosite:yandex", "geosite:vk", "domain:ru", "domain:su", "domain:xn--p1ai", "domain:moscow",
+	}
+	ruDirectIPs    = []string{"geoip:ru"}
+	blockedDomains = []string{"geosite:ru-blocked", "geosite:youtube", "geosite:telegram", "geosite:discord", "geosite:google-gemini", "geosite:openai"}
+	blockedIPs     = []string{"geoip:ru-blocked", "geoip:telegram"}
+	adsDomains     = []string{"geosite:category-ads-all"}
+	geoSiteKnown   = map[string]bool{}
+	geoIPKnown     = map[string]bool{}
+)
+
+func init() {
+	for _, l := range [][]string{ruDirectDomains, blockedDomains, adsDomains} {
+		for _, s := range l {
+			if strings.HasPrefix(s, "geosite:") {
+				geoSiteKnown[strings.TrimPrefix(s, "geosite:")] = true
+			}
+		}
+	}
+	for _, l := range [][]string{ruDirectIPs, blockedIPs} {
+		for _, s := range l {
+			geoIPKnown[strings.TrimPrefix(s, "geoip:")] = true
+		}
+	}
+	geoIPKnown["private"] = true
+	geoSiteKnown["private"] = true
+}
+
+// GeoSiteCodes and GeoIPCodes list the categories the bundled geo files must contain.
+func GeoSiteCodes() []string { return keys(geoSiteKnown) }
+func GeoIPCodes() []string   { return keys(geoIPKnown) }
+
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// SplitList turns user entries (domains, URLs, IPs, CIDRs, geosite:/geoip: tags) into Xray matchers.
+func SplitList(entries []string) (domains, ips []string) {
+	seen := map[string]bool{}
+	for _, raw := range entries {
+		e := strings.TrimSpace(raw)
+		if i := strings.IndexAny(e, "# \t"); i >= 0 {
+			e = strings.TrimSpace(e[:i])
+		}
+		if e == "" || seen[e] {
+			continue
+		}
+		seen[e] = true
+		low := strings.ToLower(e)
+		switch {
+		case strings.HasPrefix(low, "geoip:"):
+			if geoIPKnown[strings.TrimPrefix(low, "geoip:")] {
+				ips = append(ips, low)
+			}
+			continue
+		case strings.HasPrefix(low, "geosite:"):
+			if geoSiteKnown[strings.TrimPrefix(low, "geosite:")] {
+				domains = append(domains, low)
+			}
+			continue
+		case strings.HasPrefix(low, "domain:"), strings.HasPrefix(low, "full:"),
+			strings.HasPrefix(low, "keyword:"), strings.HasPrefix(low, "regexp:"):
+			domains = append(domains, e)
+			continue
+		}
+		if _, err := netip.ParsePrefix(low); err == nil {
+			ips = append(ips, low)
+			continue
+		}
+		if ip := net.ParseIP(strings.Trim(low, "[]")); ip != nil {
+			ips = append(ips, ip.String())
+			continue
+		}
+		// URL or bare domain
+		if i := strings.Index(low, "://"); i >= 0 {
+			low = low[i+3:]
+		}
+		if i := strings.IndexAny(low, "/?"); i >= 0 {
+			low = low[:i]
+		}
+		if h, _, err := net.SplitHostPort(low); err == nil {
+			low = h
+		}
+		low = strings.TrimPrefix(low, "*.")
+		low = strings.Trim(low, ".")
+		if low == "" || strings.ContainsAny(low, " ,;\"'") {
+			continue
+		}
+		domains = append(domains, "domain:"+low)
+	}
+	return
+}
+
+// Build returns the Xray JSON config for the given profile and settings.
+func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
+	if s.SiteMode != "selected" {
+		s.SiteMode = "all"
+	}
+	if o.Platform == "android" || o.Platform == "socks" || len(s.Apps) == 0 {
+		s.AppMode = "all"
+	}
+	sockopt := map[string]any{}
+	if o.Interface != "" {
+		sockopt["interface"] = o.Interface
+	}
+	proxySockopt := map[string]any{}
+	for k, v := range sockopt {
+		proxySockopt[k] = v
+	}
+	if !p.IsIP() {
+		// resolve the server name with the built-in DNS (direct), not the OS resolver
+		proxySockopt["domainStrategy"] = "UseIPv4"
+	}
+	if o.LogLevel == "" {
+		o.LogLevel = "warning"
+	}
+
+	directOut := map[string]any{
+		"tag": "direct", "protocol": "freedom",
+		"settings": map[string]any{"domainStrategy": "UseIP"},
+	}
+	if len(sockopt) > 0 {
+		directOut["streamSettings"] = map[string]any{"sockopt": sockopt}
+	}
+	outbounds := []any{
+		p.Outbound("proxy", proxySockopt),
+		directOut,
+		map[string]any{"tag": "block", "protocol": "blackhole"},
+	}
+
+	var inbounds []any
+	sniff := map[string]any{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
+	switch o.Platform {
+	case "socks":
+		listen, port := "127.0.0.1", "10808"
+		if o.SocksListen != "" {
+			if h, pt, err := net.SplitHostPort(o.SocksListen); err == nil {
+				listen, port = h, pt
+			}
+		}
+		inbounds = append(inbounds, map[string]any{
+			"tag": "socks", "protocol": "socks", "listen": listen, "port": json.Number(port),
+			"settings": map[string]any{"udp": true, "auth": "noauth"},
+			"sniffing": sniff,
+		})
+	default:
+		inbounds = append(inbounds, map[string]any{
+			"tag": "tun", "protocol": "tun", "port": 0,
+			"settings": map[string]any{"name": TunName, "MTU": TunMTU},
+			"sniffing": sniff,
+		})
+		outbounds = append(outbounds, map[string]any{"tag": "dns-out", "protocol": "dns",
+			"settings": map[string]any{"nonIPQuery": "skip"}})
+	}
+
+	userDirectD, userDirectI := SplitList(s.DirectList)
+	userProxyD, userProxyI := SplitList(s.ProxyList)
+
+	// DNS: queries for sites that go direct are resolved directly, the rest through the tunnel.
+	queryStrategy := "UseIPv4"
+	if s.IPv6 {
+		queryStrategy = "UseIP"
+	}
+	var servers []any
+	if s.SiteMode == "all" {
+		dd := append([]string{}, userDirectD...)
+		if s.RuDirect {
+			dd = append(dd, ruDirectDomains...)
+		}
+		if !p.IsIP() {
+			dd = append(dd, "full:"+p.Address)
+		}
+		servers = append(servers, map[string]any{"address": proxyDNS, "tag": "dns-proxy"})
+		if len(dd) > 0 {
+			servers = append(servers, map[string]any{"address": directDNS, "tag": "dns-direct", "domains": dd, "skipFallback": true})
+		}
+	} else {
+		pd := append([]string{}, userProxyD...)
+		if s.BlockedPreset {
+			pd = append(pd, blockedDomains...)
+		}
+		servers = append(servers, map[string]any{"address": directDNS, "tag": "dns-direct"})
+		if len(pd) > 0 {
+			servers = append(servers, map[string]any{"address": proxyDNS, "tag": "dns-proxy", "domains": pd, "skipFallback": true})
+		}
+	}
+	dns := map[string]any{
+		"servers":       servers,
+		"queryStrategy": queryStrategy,
+		"tag":           "dns-module",
+	}
+
+	var rules []any
+	add := func(r map[string]any) { r["type"] = "field"; rules = append(rules, r) }
+	add(map[string]any{"inboundTag": []string{"dns-proxy"}, "outboundTag": "proxy"})
+	add(map[string]any{"inboundTag": []string{"dns-direct", "dns-module"}, "outboundTag": "direct"})
+	if o.Platform != "socks" {
+		add(map[string]any{"network": "udp", "port": "53", "outboundTag": "dns-out"})
+		add(map[string]any{"network": "tcp", "ip": []string{TunDNS}, "port": "53", "outboundTag": "dns-out"})
+		add(map[string]any{"ip": []string{TunDNS}, "outboundTag": "block"})
+	}
+	if !p.IsIP() {
+		add(map[string]any{"domain": []string{"full:" + p.Address}, "outboundTag": "direct"})
+	} else {
+		add(map[string]any{"ip": []string{p.Address}, "port": p.Port, "outboundTag": "direct"})
+	}
+	if s.BlockAds {
+		add(map[string]any{"domain": adsDomains, "outboundTag": "block"})
+	}
+	if s.AppMode == "exclude" {
+		add(map[string]any{"process": s.Apps, "outboundTag": "direct"})
+	}
+	add(map[string]any{"ip": []string{"geoip:private"}, "outboundTag": "direct"})
+
+	// mode rules; in "include" app mode they only apply to the selected programs
+	modeRule := func(r map[string]any) {
+		if s.AppMode == "include" {
+			r["process"] = s.Apps
+		}
+		add(r)
+	}
+	if s.SiteMode == "all" {
+		dd, di := append([]string{}, userDirectD...), append([]string{}, userDirectI...)
+		if s.RuDirect {
+			dd = append(dd, ruDirectDomains...)
+			di = append(di, ruDirectIPs...)
+		}
+		if len(dd) > 0 {
+			modeRule(map[string]any{"domain": dd, "outboundTag": "direct"})
+		}
+		if len(di) > 0 {
+			modeRule(map[string]any{"ip": di, "outboundTag": "direct"})
+		}
+		modeRule(map[string]any{"network": "tcp,udp", "outboundTag": "proxy"})
+	} else {
+		pd, pi := append([]string{}, userProxyD...), append([]string{}, userProxyI...)
+		if s.BlockedPreset {
+			pd = append(pd, blockedDomains...)
+			pi = append(pi, blockedIPs...)
+		}
+		if len(pd) > 0 {
+			modeRule(map[string]any{"domain": pd, "outboundTag": "proxy"})
+		}
+		if len(pi) > 0 {
+			modeRule(map[string]any{"ip": pi, "outboundTag": "proxy"})
+		}
+	}
+	add(map[string]any{"network": "tcp,udp", "outboundTag": "direct"})
+
+	logCfg := map[string]any{"loglevel": o.LogLevel, "dnsLog": false}
+	if o.LogFile != "" {
+		logCfg["error"] = o.LogFile
+		logCfg["access"] = "none"
+	}
+	cfg := map[string]any{
+		"log":       logCfg,
+		"dns":       dns,
+		"inbounds":  inbounds,
+		"outbounds": outbounds,
+		"routing": map[string]any{
+			"domainStrategy": "AsIs",
+			"rules":          rules,
+		},
+		"policy": map[string]any{
+			"levels": map[string]any{"0": map[string]any{"handshake": 6, "connIdle": 300, "uplinkOnly": 1, "downlinkOnly": 1}},
+		},
+	}
+	return json.MarshalIndent(cfg, "", "  ")
+}

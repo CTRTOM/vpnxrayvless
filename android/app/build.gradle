@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application'
+}
+
+def vName = System.getenv("VPNX_VERSION") ?: "1.0.0"
+def vCode = (System.getenv("VPNX_VERSION_CODE") ?: "1") as int
+
+android {
+    namespace 'net.vpnx.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'net.vpnx.app'
+        minSdk 30
+        targetSdk 34
+        versionCode vCode
+        versionName vName
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv("VPNX_KEYSTORE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("VPNX_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("VPNX_KEY_ALIAS")
+                keyPassword System.getenv("VPNX_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv("VPNX_KEYSTORE") ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            // libvpnx.so is an executable: it must be extracted to nativeLibraryDir
+            useLegacyPackaging true
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

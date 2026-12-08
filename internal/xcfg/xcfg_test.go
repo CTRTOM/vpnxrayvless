@@ -1,0 +1,56 @@
+package xcfg
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+
+	"github.com/xtls/xray-core/core"
+	_ "github.com/xtls/xray-core/main/distro/all"
+
+	"vpnx/internal/profile"
+)
+
+const link = "vless://6b8b807c-e631-448c-89f2-6b7bdfaa01ec@203.0.113.10:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=ZaDhovFZxaWCdOESz8vtfijnyW9Ej7ICYUFmYW9yyiI&sid=d894ff15501ad2b4&spx=%2F&type=tcp#VPNX%20test"
+
+func TestSplitList(t *testing.T) {
+	d, ip := SplitList([]string{"https://www.YouTube.com/watch?v=1", "*.example.org", "10.0.0.0/8", "1.2.3.4", "geosite:ru-blocked", "geosite:unknown", "# comment", "a.b # x"})
+	wantD := []string{"domain:www.youtube.com", "domain:example.org", "geosite:ru-blocked", "domain:a.b"}
+	wantI := []string{"10.0.0.0/8", "1.2.3.4"}
+	if len(d) != len(wantD) || len(ip) != len(wantI) {
+		t.Fatalf("got %v %v", d, ip)
+	}
+	for i := range d {
+		if d[i] != wantD[i] {
+			t.Fatalf("domain %d: %s", i, d[i])
+		}
+	}
+}
+
+// Every combination must be accepted by Xray's config loader (geo files are resolved lazily at start).
+func TestBuildLoads(t *testing.T) {
+	t.Setenv("XRAY_LOCATION_ASSET", "../geodata/data")
+	p, err := profile.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, plat := range []string{"windows", "android", "socks"} {
+		for _, site := range []string{"all", "selected"} {
+			for _, app := range []string{"all", "include", "exclude"} {
+				s := Settings{SiteMode: site, AppMode: app, Apps: []string{"chrome.exe"}, RuDirect: true, BlockedPreset: true,
+					DirectList: []string{"example.com", "10.0.0.0/8"}, ProxyList: []string{"youtube.com"}, BlockAds: true}
+				b, err := Build(p, s, Options{Platform: plat, Interface: "Ethernet"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var m map[string]any
+				if err := json.Unmarshal(b, &m); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := core.LoadConfig("json", bytes.NewReader(b)); err != nil {
+					t.Fatalf("%s/%s/%s: %v", plat, site, app, err)
+				}
+			}
+		}
+	}
+}

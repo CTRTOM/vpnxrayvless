@@ -1,0 +1,73 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Version
+        run: |
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then v=${GITHUB_REF#refs/tags/v}; else v=0.0.0-${GITHUB_SHA::7}; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "VPNX_VERSION=$v" >> "$GITHUB_ENV"
+          echo "VPNX_VERSION_CODE=$(( $(date +%s) / 60 - 29000000 ))" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: |
+          go vet ./...
+          go test ./...
+          bash -n server/install.sh
+
+      - name: Build Go parts (Windows app, Android core, CLI)
+        run: bash tools/build.sh
+
+      - name: Build APK
+        working-directory: android
+        env:
+          VPNX_KEYSTORE: ${{ github.workspace }}/android/vpnx-release.p12
+          VPNX_KEYSTORE_PASSWORD: vpnxrelease
+          VPNX_KEY_ALIAS: vpnx
+          VPNX_KEY_PASSWORD: vpnxrelease
+        run: |
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../dist/VPNX-$VERSION-android-arm64.apk
+          "$ANDROID_HOME"/build-tools/$(ls "$ANDROID_HOME"/build-tools | sort -V | tail -1)/apksigner verify --print-certs ../dist/VPNX-$VERSION-android-arm64.apk | head -3
+
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vpnx-${{ env.VERSION }}
+          path: dist/*
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: VPNX ${{ env.VERSION }}
+          body_path: RELEASE_NOTES.md
+          files: dist/*
