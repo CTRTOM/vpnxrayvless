@@ -53,6 +53,7 @@ jobs:
           VPNX_KEY_PASSWORD: vpnxrelease
         run: |
           gradle --no-daemon assembleRelease
+          unzip -l app/build/outputs/apk/release/app-release.apk | grep -q "lib/arm64-v8a/libvpnx.so"
           cp app/build/outputs/apk/release/app-release.apk ../dist/VPNX-$VERSION-android-arm64.apk
           "$ANDROID_HOME"/build-tools/$(ls "$ANDROID_HOME"/build-tools | sort -V | tail -1)/apksigner verify --print-certs ../dist/VPNX-$VERSION-android-arm64.apk | head -3
 
