@@ -104,6 +104,7 @@ details summary{cursor:pointer;color:var(--muted);margin:6px 0 10px}
 <section id="servers">
   <h1>Серверы</h1>
   <div id="serverList"></div>
+  <label class="check" style="margin:0 0 14px"><input type="checkbox" id="failover"><div>Автопереключение — если сервер не отвечает, подключиться к другому из списка</div></label>
   <div class="card">
     <div class="tabs2">
       <button class="btn" id="tabInstall">Установить на VPS</button>
@@ -142,6 +143,7 @@ details summary{cursor:pointer;color:var(--muted);margin:6px 0 10px}
         <button class="btn" id="installBtn">Установить</button>
         <button class="btn sec" data-action="add">Добавить пользователя</button>
         <button class="btn sec" data-action="list">Получить ссылки</button>
+        <button class="btn sec" data-action="check">Проверить сервер</button>
         <button class="btn sec" data-action="remove">Удалить пользователя</button>
         <button class="btn danger" data-action="uninstall">Удалить VPN с сервера</button>
       </div>
@@ -248,6 +250,7 @@ async function refresh(){ S = await api_state(); render(); }
 
 function render(){
   const st = S.state, srv = st.servers||[];
+  $('#failover').checked = !(st.settings||{}).noFailover;
   const sel = $('#serverSelect');
   sel.innerHTML = srv.length ? srv.map(s=>`<option value="${s.id}" ${s.id===st.selected?'selected':''}>${esc(s.name)} — ${esc(s.address)}</option>`).join('') : '<option>Нет серверов</option>';
   $('#serverList').innerHTML = srv.map(s=>`<div class="srv ${s.id===st.selected?'sel':''}">
@@ -293,7 +296,7 @@ $('#saveSplit').onclick=async()=>{
   const lines = id=>$(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
   const s = {siteMode:$('input[name=siteMode]:checked').value, ruDirect:$('#ruDirect').checked, directList:lines('#directList'),
     blockedPreset:$('#blockedPreset').checked, proxyList:lines('#proxyList'), appMode:$('input[name=appMode]:checked').value, apps,
-    ipv6:$('#ipv6').checked, blockAds:$('#blockAds').checked};
+    ipv6:$('#ipv6').checked, blockAds:$('#blockAds').checked, noFailover:!!(S.state.settings||{}).noFailover};
   if(s.appMode!=='all' && !apps.length){toast('Добавьте хотя бы одну программу');return}
   try{await api_saveSettings(s); await refresh(); toast(S.status.status==='on'?'Сохранено, переподключение…':'Сохранено')}catch(e){toast('Ошибка: '+e)}
 };
@@ -355,7 +358,8 @@ $('#hostYes').onclick=()=>{$('#hostModal').classList.remove('show'); runDeploy()
 $('#hostNo').onclick=()=>{$('#hostModal').classList.remove('show'); busy(false); dlog('Отменено'); pendingDeploy=null};
 function runDeploy(){ if(!pendingDeploy) return; api_deploy(pendingDeploy); }
 
-const actionDone = {install:'VPN установлен', add:'Пользователь добавлен', list:'Ссылки получены', remove:'Пользователь удалён', uninstall:'VPN удалён с сервера', status:'Готово'};
+const actionDone = {install:'VPN установлен', add:'Пользователь добавлен', list:'Ссылки получены', remove:'Пользователь удалён', uninstall:'VPN удалён с сервера', status:'Готово', check:'Проверка завершена'};
+$('#failover').onchange=async e=>{try{await api_setFailover(e.target.checked); await refresh(); toast(e.target.checked?'Автопереключение включено':'Автопереключение выключено')}catch(err){toast('Ошибка: '+err)}};
 window.onGoEvent = ev => {
   const d = ev.data;
   switch(ev.type){
@@ -373,7 +377,8 @@ window.onGoEvent = ev => {
       busy(false);
       if(d.error){ dlog('✖ '+d.error); toast('Ошибка: '+d.error); break; }
       for(const l of (d.links||[])) dlog('\n'+l.name+':\n'+l.url);
-      dlog('✔ '+(actionDone[d.action]||'Готово') + (d.added?` — добавлено серверов: ${d.added}`:''));
+      if(d.action==='check') dlog(d.problems?`✖ Найдено проблем: ${d.problems}`:'✔ Сервер в порядке');
+      else dlog('✔ '+(actionDone[d.action]||'Готово') + (d.added?` — добавлено серверов: ${d.added}`:''));
       toast(actionDone[d.action]||'Готово');
       $('#sshPassword').value=''; $('#sshPassphrase').value=''; $('#sshSudo').value='';
       refresh(); break;

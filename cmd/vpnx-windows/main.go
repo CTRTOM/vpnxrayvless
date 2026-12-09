@@ -52,12 +52,15 @@ type app struct {
 	connected  string // server id
 	deployStop context.CancelFunc
 	logs       []string
+	tray       *tray
 }
 
 func main() {
 	mutexName, _ := windows.UTF16PtrFromString("Global\\VPNX-single-instance")
 	if _, err := windows.CreateMutex(nil, false, mutexName); errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		msgBox("VPNX уже запущен.")
+		if !showRunning() {
+			msgBox("VPNX уже запущен.")
+		}
 		return
 	}
 	dataDir := filepath.Join(os.Getenv("LOCALAPPDATA"), "VPNX")
@@ -86,7 +89,9 @@ func main() {
 	w.SetSize(980, 720, webview2.HintMin)
 	a.bind()
 	w.SetHtml(strings.Replace(indexHTML, "{{VERSION}}", version+" · Xray "+engine.Version(), 1))
+	a.tray = newTray(a, uintptr(w.Window()))
 	w.Run()
+	a.tray.remove()
 	a.disconnect()
 }
 
@@ -142,8 +147,27 @@ func (a *app) setStatus(st, errText string) {
 		a.since = time.Time{}
 	}
 	v := a.statusLocked()
+	name := ""
+	for _, srv := range a.store.get().Servers {
+		if srv.ID == a.connected {
+			name = srv.Name
+		}
+	}
+	t := a.tray
 	a.mu.Unlock()
 	a.emit("status", v)
+	if t != nil {
+		switch st {
+		case "on":
+			t.setStatus("подключено: " + name)
+		case "connecting":
+			t.setStatus("подключение…")
+		case "error":
+			t.setStatus("ошибка")
+		default:
+			t.setStatus("отключено")
+		}
+	}
 }
 
 func (a *app) bind() {
@@ -161,6 +185,9 @@ func (a *app) bind() {
 		}
 		a.reconnectIfActive()
 		return nil
+	})
+	w.Bind("api_setFailover", func(on bool) error {
+		return a.store.update(func(st *State) { st.Settings.NoFailover = !on })
 	})
 	w.Bind("api_import", func(text string) (int, error) {
 		return a.store.addLinks(text, nil)
@@ -273,7 +300,7 @@ func (a *app) deploy(ctx context.Context, r deploy.Request) {
 			added, _ = a.store.addLinks(strings.Join(text, "\n"), &Server{SSHHost: r.Host, SSHPort: portOr(r.Port, 22), SSHUser: r.User})
 		}
 	}
-	a.emit("deploydone", map[string]any{"links": res.Links, "added": added, "action": r.Action})
+	a.emit("deploydone", map[string]any{"links": res.Links, "added": added, "action": r.Action, "problems": res.Problems})
 }
 
 func (a *app) connect() {
@@ -294,42 +321,81 @@ func (a *app) connect() {
 		a.setStatus("error", "Добавьте сервер: установите VPN на VPS или вставьте ссылку vless://")
 		return
 	}
-	p, err := profile.Parse(srv.Link)
+	first, err := profile.Parse(srv.Link)
 	if err != nil {
 		a.setStatus("error", err.Error())
 		return
 	}
 	a.setStatus("connecting", "")
-	a.log("Подключение к " + srv.Name + " (" + p.Address + ")")
-	orig := *p
-	t, err := startTunnel(p, st.Settings, a.dataDir, a.log)
+	phys, err := defaultInterface()
 	if err != nil {
 		a.log("Ошибка: " + err.Error())
 		a.setStatus("error", err.Error())
 		return
 	}
-	if p.Fingerprint != orig.Fingerprint || p.Network != orig.Network {
-		// remember what worked in the server's link
+	sockopt := map[string]any{"interface": phys.name}
+
+	// the selected server first, then (failover) the others
+	order := []Server{*srv}
+	if !st.Settings.NoFailover {
+		for _, s := range st.Servers {
+			if s.ID != srv.ID {
+				order = append(order, s)
+			}
+		}
+	}
+	var used *Server
+	var p *profile.Profile
+	for i := range order {
+		s := &order[i]
+		sp, err := profile.Parse(s.Link)
+		if err != nil {
+			continue
+		}
+		a.log("Подключение к " + s.Name + " (" + sp.Address + ")")
+		v, ok := probe.Pick(sp, sockopt, a.log)
+		if ok {
+			used, p = s, v
+			break
+		}
+		if i+1 < len(order) {
+			a.log("Сервер " + s.Name + " недоступен, пробую следующий")
+		}
+	}
+	if used == nil {
+		a.log("Ни один сервер не прошёл проверку, подключаюсь к выбранному")
+		used, p = srv, first
+	}
+	t, err := startTunnel(p, st.Settings, a.dataDir, phys)
+	if err != nil {
+		a.log("Ошибка: " + err.Error())
+		a.setStatus("error", err.Error())
+		return
+	}
+	// remember what worked in the server's link
+	if l := probe.Remember(used.Link, p); l != used.Link {
 		a.store.update(func(st *State) {
 			for i := range st.Servers {
-				if st.Servers[i].ID == srv.ID {
-					st.Servers[i].Link = probe.Remember(st.Servers[i].Link, p)
+				if st.Servers[i].ID == used.ID {
+					st.Servers[i].Link = l
 				}
 			}
 		})
 	}
 	a.mu.Lock()
 	a.tun = t
-	a.connected = srv.ID
+	a.connected = used.ID
 	a.mu.Unlock()
-	a.log("Подключено через адаптер " + t.phys.name)
+	a.log("Подключено к " + used.Name + " через адаптер " + t.phys.name)
 	a.setStatus("on", "")
 	go a.watch(t)
 }
 
-// watch reconnects when the physical network changes (Wi-Fi ↔ Ethernet).
+// watch reconnects when the physical network changes (Wi-Fi ↔ Ethernet) or
+// the server stops answering (checked every minute, two failures in a row).
 func (a *app) watch(t *tunnel) {
-	for {
+	fails := 0
+	for tick := 1; ; tick++ {
 		time.Sleep(5 * time.Second)
 		a.mu.Lock()
 		cur := a.tun
@@ -338,12 +404,30 @@ func (a *app) watch(t *tunnel) {
 			return
 		}
 		phys, err := defaultInterface()
-		if err != nil || phys.index == t.phys.index {
+		if err == nil && phys.index != t.phys.index {
+			a.log("Сеть изменилась (" + phys.name + "), переподключение")
+			a.connect()
+			return
+		}
+		if tick%12 != 0 {
 			continue
 		}
-		a.log("Сеть изменилась (" + phys.name + "), переподключение")
-		a.connect()
-		return
+		if err := probe.Check(t.profile, map[string]any{"interface": t.phys.name}); err != nil {
+			fails++
+			if fails >= 2 {
+				a.mu.Lock()
+				cur = a.tun
+				a.mu.Unlock()
+				if cur != t {
+					return
+				}
+				a.log("Сервер не отвечает (" + err.Error() + "), переподключение")
+				a.connect()
+				return
+			}
+		} else {
+			fails = 0
+		}
 	}
 }
 

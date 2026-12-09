@@ -43,6 +43,11 @@ func Pick(p *profile.Profile, sockopt map[string]any, logf func(string)) (*profi
 	}
 	var all []*profile.Profile
 	for _, n := range p.Transports() {
+		if n == "hysteria" {
+			// QUIC: the uTLS fingerprint does not apply
+			all = append(all, p.As(n))
+			continue
+		}
 		seen := map[string]bool{}
 		for _, fp := range append([]string{p.Fingerprint}, Fingerprints...) {
 			if seen[fp] {
@@ -84,14 +89,19 @@ func Pick(p *profile.Profile, sockopt map[string]any, logf func(string)) (*profi
 }
 
 func describe(p *profile.Profile) string {
-	n := p.Network
-	if n == "tcp" {
-		n = "TCP"
-	} else if n == "xhttp" {
-		n = "XHTTP"
+	switch p.Network {
+	case "tcp":
+		return "TCP, отпечаток " + p.Fingerprint
+	case "xhttp":
+		return "XHTTP, отпечаток " + p.Fingerprint
+	case "hysteria":
+		return "Hysteria2 (UDP)"
 	}
-	return n + ", отпечаток " + p.Fingerprint
+	return p.Network
 }
+
+// Check fetches the test page through p once.
+func Check(p *profile.Profile, sockopt map[string]any) error { return try(p, sockopt) }
 
 func try(p *profile.Profile, sockopt map[string]any) error {
 	cfg, _ := json.Marshal(map[string]any{
@@ -134,8 +144,10 @@ func try(p *profile.Profile, sockopt map[string]any) error {
 // Remember returns link updated with the variant that worked (fp and, when the
 // server has an XHTTP fallback, the preferred transport).
 func Remember(link string, v *profile.Profile) string {
-	link = SetParam(link, "fp", v.Fingerprint)
-	if v.XPath != "" {
+	if v.Network != "hysteria" {
+		link = SetParam(link, "fp", v.Fingerprint)
+	}
+	if v.XPath != "" || v.HyPort != 0 {
 		link = SetParam(link, "prefer", v.Network)
 	}
 	return link

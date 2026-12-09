@@ -151,6 +151,15 @@ public class VpnxService extends VpnService {
 
             JSONObject req = new JSONObject();
             req.put("link", srv.link);
+            // selected server first, then the others for failover
+            org.json.JSONArray servers = new org.json.JSONArray();
+            servers.put(new JSONObject().put("id", srv.id).put("name", srv.name).put("link", srv.link));
+            if (!settings.optBoolean("noFailover", false)) {
+                for (Store.Server o : store.servers()) {
+                    if (!o.id.equals(srv.id)) servers.put(new JSONObject().put("id", o.id).put("name", o.name).put("link", o.link));
+                }
+            }
+            req.put("servers", servers);
             JSONObject goSettings = new JSONObject(settings.toString());
             goSettings.put("appMode", "all");
             req.put("settings", goSettings);
@@ -167,13 +176,26 @@ public class VpnxService extends VpnService {
             }
             final Process p = proc;
             final ArrayDeque<String> tail = new ArrayDeque<>();
+            final boolean[] reconnect = {false};
             Thread reader = new Thread(() -> {
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                     String l;
                     while ((l = r.readLine()) != null) {
                         if (l.equals("STARTED")) continue;
-                        if (l.startsWith("LINK vless://")) {
-                            new Store(VpnxService.this).setLink(srv.id, l.substring(5).trim());
+                        if (l.startsWith("LINK ")) {
+                            String[] f = l.split(" ", 3);
+                            if (f.length == 3) new Store(VpnxService.this).setLink(f[1], f[2].trim());
+                            continue;
+                        }
+                        if (l.startsWith("SERVER ")) {
+                            String id = l.substring(7).trim();
+                            for (Store.Server o : new Store(VpnxService.this).servers()) {
+                                if (o.id.equals(id)) VpnState.serverName = o.name;
+                            }
+                            continue;
+                        }
+                        if (l.equals("RECONNECT")) {
+                            reconnect[0] = true;
                             continue;
                         }
                         VpnState.log(l);
@@ -191,6 +213,12 @@ public class VpnxService extends VpnService {
                 }
                 synchronized (VpnxService.this) {
                     if (gen != generation || stopping) return;
+                }
+                if (reconnect[0]) {
+                    VpnState.log("Переподключение…");
+                    foreground("Переподключение…");
+                    startTunnel();
+                    return;
                 }
                 String last;
                 synchronized (tail) {
@@ -223,7 +251,7 @@ public class VpnxService extends VpnService {
                     if (in.read() == 1) {
                         VpnState.log("Подключено");
                         VpnState.set(VpnState.Status.ON, null);
-                        foreground("Подключено: " + srv.name);
+                        foreground("Подключено: " + VpnState.serverName);
                         TileService.requestListeningState(this, new ComponentName(this, QuickTile.class));
                     }
                 } catch (Exception e) {

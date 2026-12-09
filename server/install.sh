@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# VPNX server: Xray VLESS + REALITY + XTLS-Vision for Debian 12 (amd64/arm64).
+# VPNX server: Xray VLESS + REALITY + XTLS-Vision for Debian 12 (amd64/arm64),
+# with an XHTTP fallback on the same TCP port and Hysteria2 (Salamander) on UDP.
 #
 #   install.sh install [--host IP] [--sni DOMAIN|auto|new] [--port 443] [--name NAME]
 #     auto: keep the saved camouflage site or choose one; new: choose again
@@ -7,6 +8,7 @@
 #   install.sh remove NAME|UUID  remove a user
 #   install.sh list              print all links
 #   install.sh status            service status
+#   install.sh check             health check ("VPNX-CHECK ok|warn|fail <text>" lines)
 #   install.sh uninstall         remove everything
 #
 # Machine-readable lines: "VPNX-LINK <name> <vless://...>", "VPNX-OK", "VPNX-ERROR <msg>".
@@ -186,6 +188,8 @@ PRIVATE_KEY='$PRIVATE_KEY'
 PUBLIC_KEY='$PUBLIC_KEY'
 SHORT_IDS='$SHORT_IDS'
 XPATH='${XPATH:-}'
+HY_OBFS='${HY_OBFS:-}'
+HY_PIN='${HY_PIN:-}'
 EOF
   mv -f "$STATE.tmp" "$STATE"
 }
@@ -213,19 +217,39 @@ add_client() {
   echo "$id $name" >>"$CLIENTS"
 }
 
+# Hysteria2 needs a TLS certificate: a self-signed one, pinned by the clients.
+ensure_hysteria() {
+  local crt=$ETC/hy2.crt key=$ETC/hy2.key changed=0
+  if [[ ! -s $crt || ! -s $key ]]; then
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+      -keyout "$key" -out "$crt" -subj "/CN=$SNI" -addext "subjectAltName=DNS:$SNI" >/dev/null 2>&1 ||
+      die "cannot create the Hysteria2 certificate"
+    changed=1
+  fi
+  chgrp vpnx "$crt" "$key"
+  chmod 0640 "$crt" "$key"
+  local pin
+  pin=$(openssl x509 -in "$crt" -outform der | sha256sum | cut -d' ' -f1)
+  [[ $pin == "${HY_PIN:-}" ]] || { HY_PIN=$pin; changed=1; }
+  [[ ${HY_OBFS:-} =~ ^[a-f0-9]{32}$ ]] || { HY_OBFS=$(openssl rand -hex 16); changed=1; }
+  ((changed == 0)) || save_state
+}
+
 write_config() {
-  local clients='' xclients='' first=1 id name sid sids='' tmp=${CONFIG%.json}.new.json
+  local clients='' xclients='' hclients='' first=1 id name sid sids='' tmp=${CONFIG%.json}.new.json
   # secret path of the XHTTP transport (older installs get one here)
   if [[ ! ${XPATH:-} =~ ^/[a-f0-9]+$ ]]; then
     XPATH=/$(openssl rand -hex 6)
     save_state
   fi
+  ensure_hysteria
   while read -r id name; do
     [[ -n $id ]] || continue
-    ((first)) || { clients+=","; xclients+=","; }
+    ((first)) || { clients+=","; xclients+=","; hclients+=","; }
     first=0
     clients+=$(printf '\n          {"id": "%s", "email": "%s", "flow": "xtls-rprx-vision"}' "$id" "$name")
     xclients+=$(printf '\n          {"id": "%s", "email": "%s"}' "$id" "$name")
+    hclients+=$(printf '\n          {"auth": "%s", "email": "%s"}' "$id" "$name")
   done <"$CLIENTS"
   first=1
   IFS=, read -ra sid <<<"$SHORT_IDS"
@@ -277,6 +301,28 @@ write_config() {
         "decryption": "none"
       },
       "streamSettings": {"network": "xhttp", "xhttpSettings": {"path": "$XPATH"}},
+      "sniffing": {"enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true}
+    },
+    {
+      "tag": "hysteria",
+      "listen": "0.0.0.0",
+      "port": $PORT,
+      "protocol": "hysteria",
+      "settings": {
+        "version": 2,
+        "clients": [$hclients
+        ]
+      },
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {
+          "alpn": ["h3"],
+          "certificates": [{"certificateFile": "$ETC/hy2.crt", "keyFile": "$ETC/hy2.key"}]
+        },
+        "hysteriaSettings": {"version": 2},
+        "finalmask": {"udp": [{"type": "salamander", "settings": {"password": "$HY_OBFS"}}]}
+      },
       "sniffing": {"enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true}
     }
   ],
@@ -353,10 +399,11 @@ EOF
 
 open_firewall() {
   if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q 'Status: active'; then
-    ufw allow "$PORT/tcp" >/dev/null && log "ufw: opened $PORT/tcp"
+    ufw allow "$PORT/tcp" >/dev/null && ufw allow "$PORT/udp" >/dev/null && log "ufw: opened $PORT/tcp and $PORT/udp"
   fi
   if command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-    firewall-cmd -q --permanent --add-port="$PORT/tcp" && firewall-cmd -q --reload && log "firewalld: opened $PORT/tcp"
+    firewall-cmd -q --permanent --add-port="$PORT/tcp" && firewall-cmd -q --permanent --add-port="$PORT/udp" &&
+      firewall-cmd -q --reload && log "firewalld: opened $PORT/tcp and $PORT/udp"
   fi
 }
 
@@ -381,7 +428,7 @@ print_links() {
     [[ -n $id ]] || continue
     sid=${sids[i % ${#sids[@]}]}
     i=$((i + 1))
-    echo "VPNX-LINK $name vless://$id@$HOST:$PORT?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=firefox&pbk=$PUBLIC_KEY&sid=$sid&spx=$(urlenc "/")&type=tcp&headerType=none&xpath=$(urlenc "$XPATH")#$(urlenc "VPNX $name")"
+    echo "VPNX-LINK $name vless://$id@$HOST:$PORT?encryption=none&flow=xtls-rprx-vision&security=reality&sni=$SNI&fp=firefox&pbk=$PUBLIC_KEY&sid=$sid&spx=$(urlenc "/")&type=tcp&headerType=none&xpath=$(urlenc "$XPATH")&hy2=$PORT&hyobfs=$HY_OBFS&hypin=$HY_PIN#$(urlenc "VPNX $name")"
   done <"$CLIENTS"
 }
 
@@ -440,7 +487,7 @@ cmd_install() {
   tune_network
   open_firewall
   restart_service
-  log "VLESS + REALITY + Vision (and XHTTP fallback) is listening on TCP $PORT"
+  log "VLESS + REALITY + Vision (and XHTTP fallback) on TCP $PORT, Hysteria2 on UDP $PORT"
   print_links
   echo "VPNX-OK"
 }
@@ -483,6 +530,36 @@ cmd_status() {
   echo "VPNX-OK"
 }
 
+ck() { echo "VPNX-CHECK $1 $2"; }
+
+cmd_check() {
+  require_installed
+  if systemctl is-active -q vpnx; then ck ok "служба VPN работает"; else ck fail "служба VPN остановлена: systemctl status vpnx"; fi
+  if ss -Hltn "sport = :$PORT" | grep -q .; then ck ok "TCP $PORT (REALITY, XHTTP) принимает подключения"; else ck fail "TCP $PORT не слушается"; fi
+  if grep -q '"protocol": "hysteria"' "$CONFIG"; then
+    if ss -Hlun "sport = :$PORT" | grep -q .; then ck ok "UDP $PORT (Hysteria2) принимает подключения"; else ck fail "UDP $PORT не слушается"; fi
+  else
+    ck warn "Hysteria2 не настроен — нажмите «Установить», чтобы обновить сервер"
+  fi
+  local r
+  r=$(probe_sni "$SNI")
+  if [[ -n $r ]]; then ck ok "сайт маскировки $SNI доступен (${r%% *} мс)"; else ck fail "сайт маскировки $SNI недоступен — переустановите с SNI new"; fi
+  if curl -4 -fsS -o /dev/null --max-time 8 https://www.gstatic.com/generate_204; then ck ok "сервер выходит в интернет"; else ck fail "сервер не может открыть www.gstatic.com"; fi
+  local v
+  v=$($APP/xray version 2>/dev/null | head -1 | awk '{print $2}')
+  ck ok "Xray $v"
+  if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) == yes ]]; then ck ok "часы синхронизированы"
+  else ck warn "часы не синхронизированы (REALITY чувствителен ко времени): timedatectl set-ntp true"; fi
+  if [[ $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null) == bbr ]]; then ck ok "BBR включён"; else ck warn "BBR выключен"; fi
+  local disk mem
+  disk=$(df -Pm / | awk 'NR==2 {print $4}')
+  if ((disk > 500)); then ck ok "свободно на диске: ${disk} МБ"; else ck warn "мало места на диске: ${disk} МБ"; fi
+  mem=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+  if ((mem > 100)); then ck ok "свободно памяти: ${mem} МБ"; else ck warn "мало свободной памяти: ${mem} МБ"; fi
+  ck ok "пользователей: $(grep -c . "$CLIENTS"), нагрузка: $(cut -d' ' -f1-3 /proc/loadavg), $(uptime -p 2>/dev/null || true)"
+  echo "VPNX-OK"
+}
+
 cmd_uninstall() {
   systemctl disable --now vpnx >/dev/null 2>&1 || true
   rm -f "$UNIT" /etc/sysctl.d/90-vpnx.conf
@@ -503,6 +580,7 @@ main() {
     remove) cmd_remove "$@" ;;
     list) cmd_list ;;
     status) cmd_status ;;
+    check) cmd_check ;;
     uninstall) cmd_uninstall ;;
     *) die "unknown command $c" ;;
   esac

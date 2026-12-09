@@ -11,7 +11,7 @@ import (
 	"vpnx/internal/profile"
 )
 
-const link = "vless://6b8b807c-e631-448c-89f2-6b7bdfaa01ec@203.0.113.10:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=ZaDhovFZxaWCdOESz8vtfijnyW9Ej7ICYUFmYW9yyiI&sid=d894ff15501ad2b4&spx=%2F&type=tcp&xpath=%2Fabc123#VPNX%20test"
+const link = "vless://6b8b807c-e631-448c-89f2-6b7bdfaa01ec@203.0.113.10:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=ZaDhovFZxaWCdOESz8vtfijnyW9Ej7ICYUFmYW9yyiI&sid=d894ff15501ad2b4&spx=%2F&type=tcp&xpath=%2Fabc123&hy2=443&hyobfs=0123456789abcdef0123456789abcdef&hypin=c524b4e748c155b6142190871e25f1463359dca89b730ef94bfe63d8fa0301e8#VPNX%20test"
 
 func TestSplitList(t *testing.T) {
 	d, ip := SplitList([]string{"https://www.YouTube.com/watch?v=1", "*.example.org", "10.0.0.0/8", "1.2.3.4", "geosite:ru-blocked", "geosite:unknown", "# comment", "a.b # x"})
@@ -34,10 +34,10 @@ func TestBuildLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := base.Transports(); len(got) != 2 || got[1] != "xhttp" {
+	if got := base.Transports(); len(got) != 3 || got[1] != "xhttp" || got[2] != "hysteria" {
 		t.Fatalf("transports %v", got)
 	}
-	for _, p := range []*profile.Profile{base, base.As("xhttp")} {
+	for _, p := range []*profile.Profile{base, base.As("xhttp"), base.As("hysteria")} {
 		for _, plat := range []string{"windows", "android", "socks"} {
 			for _, site := range []string{"all", "selected"} {
 				for _, app := range []string{"all", "include", "exclude"} {

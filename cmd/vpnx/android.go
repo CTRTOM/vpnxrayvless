@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -21,10 +22,60 @@ import (
 	"vpnx/internal/xcfg"
 )
 
+type runServer struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Link string `json:"link"`
+}
+
 type runRequest struct {
 	Link     string        `json:"link"`
+	Servers  []runServer   `json:"servers"` // selected first, then failover candidates
 	Settings xcfg.Settings `json:"settings"`
 	LogLevel string        `json:"logLevel"`
+}
+
+// pickServer probes the servers in order and returns the first that works
+// (or the first one if none does). It prints "SERVER <id>" and, when the
+// working transport/fingerprint changed, "LINK <id> <link>" for the app.
+func pickServer(servers []runServer) (*profile.Profile, error) {
+	logf := func(s string) { fmt.Println(s) }
+	var first *profile.Profile
+	firstID := ""
+	for i, s := range servers {
+		p, err := profile.Parse(s.Link)
+		if err != nil {
+			if i == 0 {
+				return nil, err
+			}
+			continue
+		}
+		if first == nil {
+			first, firstID = p, s.ID
+		}
+		if i > 0 {
+			fmt.Println("Подключение к " + s.Name + " (" + p.Address + ")")
+		}
+		v, ok := probe.Pick(p, nil, logf)
+		if ok {
+			fmt.Println("SERVER " + s.ID)
+			if l := probe.Remember(s.Link, v); l != s.Link {
+				fmt.Println("LINK " + s.ID + " " + l)
+			}
+			return v, nil
+		}
+		if i+1 < len(servers) {
+			fmt.Println("Сервер " + s.Name + " недоступен, пробую следующий")
+		}
+	}
+	if first == nil {
+		return nil, errors.New("нет серверов")
+	}
+	if len(servers) > 1 {
+		fmt.Println("Ни один сервер не прошёл проверку, подключаюсь к выбранному")
+	}
+	fmt.Println("SERVER " + firstID)
+	return first, nil
 }
 
 // androidRun receives the VpnService TUN descriptor over an abstract unix socket
@@ -43,17 +94,14 @@ func androidRun(args []string) error {
 	if err := json.Unmarshal(b, &req); err != nil {
 		return err
 	}
-	p, err := profile.Parse(req.Link)
+	if len(req.Servers) == 0 {
+		req.Servers = []runServer{{Link: req.Link}}
+	}
+	// pick a server, transport and TLS fingerprint that pass this network's DPI
+	p, err := pickServer(req.Servers)
 	if err != nil {
 		return err
 	}
-	// pick a transport and TLS fingerprint that pass this network's DPI;
-	// the app stores what worked in the link
-	v, _ := probe.Pick(p, nil, func(s string) { fmt.Println(s) })
-	if v.Fingerprint != p.Fingerprint || v.Network != p.Network {
-		fmt.Println("LINK " + probe.Remember(req.Link, v))
-	}
-	p = v
 	if err := geodata.Extract(*assets); err != nil {
 		return err
 	}
@@ -97,6 +145,40 @@ func androidRun(args []string) error {
 		io.Copy(io.Discard, conn)
 		close(gone)
 	}()
-	waitSignal(gone)
+	// health check every minute; after two failures ask the app to reconnect
+	// (it probes all servers again)
+	lost := make(chan struct{})
+	go func() {
+		fails := 0
+		for range time.Tick(time.Minute) {
+			if err := probe.Check(p, nil); err != nil {
+				if fails++; fails >= 2 {
+					fmt.Println("Сервер не отвечает (" + err.Error() + "), переподключение")
+					close(lost)
+					return
+				}
+			} else {
+				fails = 0
+			}
+		}
+	}()
+	waitAny(gone, lost)
+	select {
+	case <-lost:
+		fmt.Println("RECONNECT")
+	default:
+	}
 	return nil
+}
+
+func waitAny(a, b <-chan struct{}) {
+	merged := make(chan struct{})
+	go func() {
+		select {
+		case <-a:
+		case <-b:
+		}
+		close(merged)
+	}()
+	waitSignal(merged)
 }

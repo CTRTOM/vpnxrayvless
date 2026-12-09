@@ -54,3 +54,8 @@ android {
         checkReleaseBuilds false
     }
 }
+
+dependencies {
+    // QR scanner (no AndroidX needed)
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+}

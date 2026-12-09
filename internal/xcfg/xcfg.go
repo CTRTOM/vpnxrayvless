@@ -39,6 +39,9 @@ type Settings struct {
 	Apps     []string `json:"apps"`
 	IPv6     bool     `json:"ipv6"`
 	BlockAds bool     `json:"blockAds"`
+	// NoFailover disables switching to another saved server when the selected
+	// one does not answer.
+	NoFailover bool `json:"noFailover"`
 }
 
 // Defaults returns the default settings.

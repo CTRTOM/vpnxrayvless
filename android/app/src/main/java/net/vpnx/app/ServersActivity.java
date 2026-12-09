@@ -16,12 +16,16 @@ import android.text.InputType;
 import android.util.Base64;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.TextView;
+
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -53,6 +57,17 @@ public class ServersActivity extends Activity {
 
         list = Ui.vbox(this);
         col.addView(list);
+        CheckBox failover = Ui.check(this, "Автопереключение", "Если сервер не отвечает, подключиться к другому из списка");
+        failover.setChecked(!store.settings().optBoolean("noFailover", false));
+        failover.setOnCheckedChangeListener((v, on) -> {
+            JSONObject st = store.settings();
+            try {
+                st.put("noFailover", !on);
+            } catch (Exception ignored) {
+            }
+            store.saveSettings(st);
+        });
+        col.addView(failover, Ui.mb(this, 8));
 
         col.addView(Ui.header(this, "Добавить по ссылке"));
         LinearLayout imp = Ui.card(this);
@@ -67,7 +82,15 @@ public class ServersActivity extends Activity {
             Ui.toast(this, n > 0 ? "Добавлено серверов: " + n : "В буфере нет ссылки vless://");
             renderList();
         });
-        imp.addView(paste);
+        imp.addView(paste, Ui.mb(this, 8));
+        Button scan = Ui.button(this, "Сканировать QR-код", false);
+        scan.setOnClickListener(v -> new IntentIntegrator(this)
+                .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                .setPrompt("Наведите камеру на QR-код сервера")
+                .setOrientationLocked(false)
+                .setBeepEnabled(false)
+                .initiateScan());
+        imp.addView(scan);
         col.addView(imp, Ui.mb(this, 8));
 
         col.addView(Ui.header(this, "Установить на свой VPS"));
@@ -154,7 +177,7 @@ public class ServersActivity extends Activity {
         install.setOnClickListener(v -> start("install", null));
         f.addView(install, Ui.mb(this, 8));
         actionButtons.add(install);
-        String[][] acts = {{"add", "Добавить пользователя"}, {"list", "Получить ссылки"}, {"remove", "Удалить пользователя"}};
+        String[][] acts = {{"add", "Добавить пользователя"}, {"list", "Получить ссылки"}, {"check", "Проверить сервер"}, {"remove", "Удалить пользователя"}};
         for (String[] a : acts) {
             Button bt = Ui.button(this, a[1], false);
             bt.setOnClickListener(v -> askName(a[0]));
@@ -302,7 +325,7 @@ public class ServersActivity extends Activity {
     }
 
     private void askName(String action) {
-        if ("list".equals(action)) {
+        if ("list".equals(action) || "check".equals(action)) {
             start(action, null);
             return;
         }
@@ -320,6 +343,15 @@ public class ServersActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        IntentResult scanned = IntentIntegrator.parseActivityResult(req, res, data);
+        if (scanned != null) {
+            String t = scanned.getContents();
+            if (t == null) return; // cancelled
+            int n = store.addLinks(t, null, 0, null);
+            Ui.toast(this, n > 0 ? "Добавлено серверов: " + n : "В QR-коде нет ссылки vless://");
+            renderList();
+            return;
+        }
         if (req != REQ_KEY || res != RESULT_OK || data == null || data.getData() == null) return;
         Uri u = data.getData();
         try (InputStream in = getContentResolver().openInputStream(u);
@@ -479,7 +511,14 @@ public class ServersActivity extends Activity {
         } catch (Exception ignored) {
         }
         final int n = added;
-        out("✔ Готово" + (n > 0 ? ", серверов в приложении: " + n : ""));
+        if ("check".equals(req.optString("action"))) {
+            int problems = 0;
+            try {
+                problems = new JSONObject(result[0]).optInt("problems");
+            } catch (Exception ignored) {
+            }
+            out(problems > 0 ? "✖ Найдено проблем: " + problems : "✔ Сервер в порядке");
+        } else out("✔ Готово" + (n > 0 ? ", серверов в приложении: " + n : ""));
         h.post(() -> {
             password.setText("");
             passphrase.setText("");

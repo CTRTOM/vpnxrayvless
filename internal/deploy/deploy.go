@@ -30,7 +30,7 @@ type Request struct {
 	Key         string `json:"key,omitempty"`        // private key text (OpenSSH/PEM)
 	Passphrase  string `json:"passphrase,omitempty"` // for an encrypted key
 	Fingerprint string `json:"fingerprint,omitempty"`
-	// Action: install, add, remove, list, status, uninstall
+	// Action: install, add, remove, list, status, check, uninstall
 	Action  string `json:"action"`
 	SNI     string `json:"sni,omitempty"`
 	Name    string `json:"name,omitempty"`
@@ -47,6 +47,7 @@ type Link struct {
 type Result struct {
 	Links       []Link `json:"links"`
 	Fingerprint string `json:"fingerprint"`
+	Problems    int    `json:"problems"` // failed checks (action "check")
 }
 
 // ErrHostKeyMismatch is returned when the server key differs from the expected one.
@@ -226,7 +227,7 @@ func Run(ctx context.Context, r Request, logf func(string)) (*Result, error) {
 			return nil, errors.New("укажите имя пользователя")
 		}
 		args = append(args, r.Name)
-	case "list", "status", "uninstall":
+	case "list", "status", "check", "uninstall":
 	default:
 		return nil, fmt.Errorf("неизвестное действие %q", r.Action)
 	}
@@ -270,6 +271,15 @@ func Run(ctx context.Context, r Request, logf func(string)) (*Result, error) {
 				f := strings.SplitN(line, " ", 3)
 				if len(f) == 3 {
 					res.Links = append(res.Links, Link{Name: f[1], URL: f[2]})
+				}
+			case strings.HasPrefix(line, "VPNX-CHECK "):
+				f := strings.SplitN(line, " ", 3)
+				if len(f) == 3 {
+					mark := map[string]string{"ok": "✔", "warn": "⚠", "fail": "✖"}[f[1]]
+					if f[1] == "fail" {
+						res.Problems++
+					}
+					logf(mark + " " + f[2])
 				}
 			case line == "VPNX-OK":
 				ok = true

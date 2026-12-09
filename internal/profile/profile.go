@@ -35,7 +35,15 @@ type Profile struct {
 	// the transport that worked last time.
 	XPath  string `json:"xpath,omitempty"`
 	Prefer string `json:"prefer,omitempty"`
+	// Hysteria2 on UDP: port, Salamander password, pinned certificate SHA-256.
+	HyPort int    `json:"hy2,omitempty"`
+	HyObfs string `json:"hyobfs,omitempty"`
+	HyPin  string `json:"hypin,omitempty"`
 }
+
+var (
+	hexRe = regexp.MustCompile(`^[0-9a-fA-F]+$`)
+)
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -89,6 +97,14 @@ func Parse(link string) (*Profile, error) {
 	if !strings.HasPrefix(p.XPath, "/") {
 		p.XPath = ""
 	}
+	if hp, err := strconv.Atoi(q.Get("hy2")); err == nil && hp > 0 && hp < 65536 {
+		p.HyObfs, p.HyPin = q.Get("hyobfs"), q.Get("hypin")
+		if hexRe.MatchString(p.HyObfs) && len(p.HyPin) == 64 && hexRe.MatchString(p.HyPin) {
+			p.HyPort = hp
+		} else {
+			p.HyObfs, p.HyPin = "", ""
+		}
+	}
 	if !uuidRe.MatchString(p.UUID) && len(p.UUID) > 30 {
 		return nil, errors.New("неверный UUID")
 	}
@@ -132,22 +148,61 @@ func Parse(link string) (*Profile, error) {
 
 // Transports lists the transports the server offers, the preferred one first.
 func (p *Profile) Transports() []string {
-	if p.Network != "tcp" || p.Security != "reality" || p.XPath == "" {
+	if p.Network != "tcp" || p.Security != "reality" {
 		return []string{p.Network}
 	}
-	if p.Prefer == "xhttp" {
-		return []string{"xhttp", "tcp"}
+	all := []string{"tcp"}
+	if p.XPath != "" {
+		all = append(all, "xhttp")
 	}
-	return []string{"tcp", "xhttp"}
+	if p.HyPort != 0 {
+		all = append(all, "hysteria")
+	}
+	for i, n := range all {
+		if n == p.Prefer && i > 0 {
+			all = append([]string{n}, append(all[:i:i], all[i+1:]...)...)
+			break
+		}
+	}
+	return all
 }
 
 // As returns a copy of the profile that uses the given transport.
 func (p *Profile) As(network string) *Profile {
 	q := *p
-	if network == "xhttp" && p.Network == "tcp" && p.XPath != "" {
+	switch {
+	case network == "xhttp" && p.Network == "tcp" && p.XPath != "":
 		q.Network, q.Flow, q.Path, q.Mode, q.Host = "xhttp", "", p.XPath, "auto", ""
+	case network == "hysteria" && p.Network == "tcp" && p.HyPort != 0:
+		q.Network, q.Flow, q.Port = "hysteria", "", p.HyPort
 	}
 	return &q
+}
+
+// hysteriaOutbound is the Hysteria2 (QUIC + Salamander) variant of the server.
+func (p *Profile) hysteriaOutbound(tag string, sockopt map[string]any) map[string]any {
+	stream := map[string]any{
+		"network":  "hysteria",
+		"security": "tls",
+		"tlsSettings": map[string]any{
+			"serverName":           p.SNI,
+			"alpn":                 []string{"h3"},
+			"pinnedPeerCertSha256": p.HyPin,
+		},
+		"hysteriaSettings": map[string]any{"version": 2, "auth": p.UUID},
+		"finalmask": map[string]any{"udp": []any{map[string]any{
+			"type": "salamander", "settings": map[string]any{"password": p.HyObfs},
+		}}},
+	}
+	if len(sockopt) > 0 {
+		stream["sockopt"] = sockopt
+	}
+	return map[string]any{
+		"tag":            tag,
+		"protocol":       "hysteria",
+		"settings":       map[string]any{"version": 2, "address": p.Address, "port": p.Port},
+		"streamSettings": stream,
+	}
 }
 
 // IsIP reports whether the server address is an IP literal.
@@ -155,6 +210,9 @@ func (p *Profile) IsIP() bool { return net.ParseIP(p.Address) != nil }
 
 // Outbound returns the Xray outbound object for the profile.
 func (p *Profile) Outbound(tag string, sockopt map[string]any) map[string]any {
+	if p.Network == "hysteria" {
+		return p.hysteriaOutbound(tag, sockopt)
+	}
 	user := map[string]any{"id": p.UUID, "encryption": p.Encryption}
 	if p.Flow != "" {
 		user["flow"] = p.Flow

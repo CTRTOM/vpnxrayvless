@@ -20,7 +20,6 @@ import (
 
 	"vpnx/internal/engine"
 	"vpnx/internal/geodata"
-	"vpnx/internal/probe"
 	"vpnx/internal/profile"
 	"vpnx/internal/xcfg"
 )
@@ -65,20 +64,16 @@ func defaultInterface() (*physIface, error) {
 }
 
 type tunnel struct {
+	profile   *profile.Profile // the variant in use, for health checks
 	inst      *core.Instance
 	phys      *physIface
 	hostRoute netip.Prefix
 	tunLUID   winipcfg.LUID
 }
 
-func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string, logf func(string)) (*tunnel, error) {
-	phys, err := defaultInterface()
-	if err != nil {
-		return nil, err
-	}
-	// pick a transport and TLS fingerprint that pass this network's DPI
-	v, _ := probe.Pick(p, map[string]any{"interface": phys.name}, logf)
-	*p = *v
+// startTunnel runs Xray for p (already probed) over the physical interface phys.
+func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string, phys *physIface) (*tunnel, error) {
+	var err error
 	assets := filepath.Join(dataDir, "assets")
 	if err := geodata.Extract(assets); err != nil {
 		return nil, err
@@ -93,7 +88,7 @@ func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string, logf func(
 	}
 	os.WriteFile(filepath.Join(dataDir, "config.json"), cfg, 0o600)
 
-	t := &tunnel{phys: phys}
+	t := &tunnel{phys: phys, profile: p}
 	// keep the VPN server reachable through the real gateway
 	if ip, err := netip.ParseAddr(p.Address); err == nil && ip.Is4() && phys.gateway.IsValid() {
 		t.hostRoute = netip.PrefixFrom(ip, 32)
