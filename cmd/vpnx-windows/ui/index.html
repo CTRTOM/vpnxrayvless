@@ -208,6 +208,12 @@ details summary{cursor:pointer;color:var(--muted);margin:6px 0 10px}
   <div class="row"><button class="btn" id="hostYes">Подтвердить</button><button class="btn sec" id="hostNo">Отмена</button></div>
 </div></div>
 
+<div class="modal" id="qrModal"><div class="card" style="width:auto;text-align:center">
+  <h3 id="qrTitle" style="margin-top:0"></h3>
+  <img id="qrImg" alt="" style="width:320px;height:320px;background:#fff;border-radius:8px;display:block;margin:0 auto">
+  <p class="muted" style="max-width:340px;margin:12px auto">Отсканируйте камерой телефона (ссылка откроется в VPNX) или в v2rayNG, v2rayN и других клиентах VLESS. Показывайте код только своим устройствам — это ключ доступа к вашему VPN.</p>
+  <button class="btn sec" onclick="$('#qrModal').classList.remove('show')">Закрыть</button>
+</div></div>
 <div class="modal" id="procModal"><div class="card">
   <h1 style="font-size:18px">Запущенные программы</h1>
   <input type="text" id="procSearch" placeholder="Поиск">
@@ -248,6 +254,7 @@ function render(){
     <div class="grow"><div class="n">${esc(s.name)}</div><div class="a">${esc(s.address)}${s.sshHost?' · SSH '+esc(s.sshUser||'root')+'@'+esc(s.sshHost):''}</div></div>
     ${s.id===st.selected?'<span class="pill">выбран</span>':`<button class="btn sec small" onclick="selectSrv('${s.id}')">Выбрать</button>`}
     <button class="btn sec small" onclick="copyLink('${s.id}')">Копировать ссылку</button>
+    <button class="btn sec small" onclick="showQR('${s.id}')">QR-код</button>
     <button class="btn sec small" onclick="renameSrv('${s.id}')">Переименовать</button>
     ${s.sshHost?`<button class="btn sec small" onclick="manageSrv('${s.id}')">SSH</button>`:''}
     <button class="btn danger small" onclick="deleteSrv('${s.id}')">✕</button></div>`).join('') || '<div class="card hint">Серверов пока нет. Установите VPN на свой VPS или добавьте ссылку vless://</div>';
@@ -308,6 +315,9 @@ setInterval(()=>{ if(S.status.status==='on') renderStatus() },1000);
 $('#power').onclick=()=>{ if(S.status.status==='on'||S.status.status==='connecting') api_disconnect(); else api_connect(); };
 $('#serverSelect').onchange=async e=>{await api_select(e.target.value); refresh()};
 async function selectSrv(id){await api_select(id); refresh()}
+async function showQR(id){const s=S.state.servers.find(x=>x.id===id); if(!s)return;
+  try{$('#qrImg').src=await api_qr(s.link)}catch(e){toast('Ошибка: '+e);return}
+  $('#qrTitle').textContent=s.name; $('#qrModal').classList.add('show')}
 async function copyLink(id){const s=S.state.servers.find(x=>x.id===id); await api_copy(s.link); toast('Ссылка скопирована')}
 async function renameSrv(id){const s=S.state.servers.find(x=>x.id===id); const n=await prompt2('Название сервера', s.name); if(n){await api_rename(id,n); refresh()}}
 async function deleteSrv(id){const s=S.state.servers.find(x=>x.id===id); if(confirm('Удалить «'+s.name+'» из списка? На сервере ничего не изменится.')){await api_delete(id); refresh()}}

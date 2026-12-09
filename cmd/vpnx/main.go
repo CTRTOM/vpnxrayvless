@@ -10,6 +10,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"vpnx/internal/engine"
 	"vpnx/internal/geodata"
 	"vpnx/internal/profile"
+	"vpnx/internal/qr"
 	"vpnx/internal/xcfg"
 )
 
@@ -51,6 +53,8 @@ func main() {
 		err = appDeploy()
 	case "android-run":
 		err = androidRun(args)
+	case "app-qr":
+		err = appQR()
 	default:
 		usage()
 	}
@@ -255,5 +259,19 @@ func appDeploy() error {
 	}
 	b, _ := json.Marshal(res)
 	emit("RESULT", string(b))
+	return nil
+}
+
+// appQR reads a link on stdin and prints "RESULT <base64 PNG>" with its QR code.
+func appQR() error {
+	b, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	png, err := qr.PNG(strings.TrimSpace(string(b)))
+	if err != nil {
+		return err
+	}
+	fmt.Println("RESULT " + base64.StdEncoding.EncodeToString(png))
 	return nil
 }

@@ -5,15 +5,19 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.util.Base64;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -214,16 +218,55 @@ public class ServersActivity extends Activity {
         }
     }
 
+    private void showQr(Store.Server s) {
+        new Thread(() -> {
+            final String[] png = {null}, err = {null};
+            try {
+                Native.run(this, "app-qr", s.link, (kind, text) -> {
+                    if (kind.equals("RESULT")) png[0] = text;
+                    else if (kind.equals("ERROR") || text.startsWith("ошибка")) err[0] = text;
+                });
+            } catch (Exception e) {
+                err[0] = e.getMessage();
+            }
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (png[0] == null) {
+                    Ui.toast(this, "Не удалось создать QR-код" + (err[0] != null ? ": " + err[0] : ""));
+                    return;
+                }
+                byte[] b = Base64.decode(png[0], Base64.DEFAULT);
+                Bitmap bmp = BitmapFactory.decodeByteArray(b, 0, b.length);
+                ImageView iv = new ImageView(this);
+                iv.setImageBitmap(bmp);
+                iv.setAdjustViewBounds(true);
+                iv.setBackgroundColor(0xFFFFFFFF);
+                int pad = Ui.dp(this, 12);
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setPadding(pad, pad, pad, 0);
+                box.addView(iv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                TextView hint = Ui.text(this, "Отсканируйте камерой другого телефона (ссылка откроется в VPNX) или в v2rayNG и других клиентах VLESS. Показывайте код только своим устройствам.", 12, 0xFF8A93A6);
+                hint.setPadding(0, pad, 0, 0);
+                box.addView(hint);
+                new AlertDialog.Builder(this).setTitle(s.name).setView(box).setPositiveButton("Закрыть", null).show();
+            });
+        }, "vpnx-qr").start();
+    }
+
     private void menu(Store.Server s) {
         String[] items = s.sshHost != null
-                ? new String[]{"Поделиться ссылкой", "Копировать ссылку", "Переименовать", "Управлять по SSH", "Удалить из списка"}
-                : new String[]{"Поделиться ссылкой", "Копировать ссылку", "Переименовать", "Удалить из списка"};
+                ? new String[]{"Поделиться ссылкой", "QR-код", "Копировать ссылку", "Переименовать", "Управлять по SSH", "Удалить из списка"}
+                : new String[]{"Поделиться ссылкой", "QR-код", "Копировать ссылку", "Переименовать", "Удалить из списка"};
         new AlertDialog.Builder(this).setTitle(s.name).setItems(items, (d, w) -> {
             String it = items[w];
             switch (it) {
                 case "Поделиться ссылкой":
                     startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_TEXT, s.link), "Ссылка VPNX"));
+                    break;
+                case "QR-код":
+                    showQr(s);
                     break;
                 case "Копировать ссылку":
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("vless", s.link));

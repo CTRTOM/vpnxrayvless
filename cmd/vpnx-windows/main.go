@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"vpnx/internal/engine"
 	"vpnx/internal/probe"
 	"vpnx/internal/profile"
+	"vpnx/internal/qr"
 	"vpnx/internal/xcfg"
 )
 
@@ -205,6 +207,13 @@ func (a *app) bind() {
 	w.Bind("api_processes", listProcesses)
 	w.Bind("api_copy", func(text string) error { return setClipboard(text) })
 	w.Bind("api_paste", func() string { return getClipboard() })
+	w.Bind("api_qr", func(text string) (string, error) {
+		png, err := qr.PNG(text)
+		if err != nil {
+			return "", err
+		}
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), nil
+	})
 	w.Bind("api_openLog", func() { openURL(filepath.Join(a.dataDir, "xray.log")) })
 	w.Bind("api_hostkey", func(r deploy.Request) {
 		go func() {
