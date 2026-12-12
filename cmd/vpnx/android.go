@@ -94,13 +94,18 @@ func androidRun(args []string) error {
 	if err := json.Unmarshal(b, &req); err != nil {
 		return err
 	}
-	if len(req.Servers) == 0 {
+	if len(req.Servers) == 0 && req.Link != "" {
 		req.Servers = []runServer{{Link: req.Link}}
 	}
-	// pick a server, transport and TLS fingerprint that pass this network's DPI
-	p, err := pickServer(req.Servers)
-	if err != nil {
-		return err
+	var p *profile.Profile
+	if len(req.Servers) > 0 {
+		// pick a server, transport and TLS fingerprint that pass this network's DPI
+		p, err = pickServer(req.Servers)
+		if err != nil {
+			return err
+		}
+	} else if !req.Settings.DPIBypass {
+		return errors.New("нет серверов")
 	}
 	if err := geodata.Extract(*assets); err != nil {
 		return err
@@ -148,20 +153,22 @@ func androidRun(args []string) error {
 	// health check every minute; after two failures ask the app to reconnect
 	// (it probes all servers again)
 	lost := make(chan struct{})
-	go func() {
-		fails := 0
-		for range time.Tick(time.Minute) {
-			if err := probe.Check(p, nil); err != nil {
-				if fails++; fails >= 2 {
-					fmt.Println("Сервер не отвечает (" + err.Error() + "), переподключение")
-					close(lost)
-					return
+	if p != nil {
+		go func() {
+			fails := 0
+			for range time.Tick(time.Minute) {
+				if err := probe.Check(p, nil); err != nil {
+					if fails++; fails >= 2 {
+						fmt.Println("Сервер не отвечает (" + err.Error() + "), переподключение")
+						close(lost)
+						return
+					}
+				} else {
+					fails = 0
 				}
-			} else {
-				fails = 0
 			}
-		}
-	}()
+		}()
+	}
 	waitAny(gone, lost)
 	select {
 	case <-lost:

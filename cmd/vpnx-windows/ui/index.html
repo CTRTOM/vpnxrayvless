@@ -155,6 +155,19 @@ details summary{cursor:pointer;color:var(--muted);margin:6px 0 10px}
 <section id="split">
   <h1>Раздельный туннель</h1>
   <div class="card">
+    <h2 style="margin-top:0">Обход DPI (ByeByeDPI)</h2>
+    <label class="check"><input type="checkbox" id="dpiBypass"><div>Включить локальный обход DPI (работает без VPS)<small>Фрагментация TLS ClientHello + UDP-шум. Можно использовать без сервера или совместно с VPS (разгружает сервер).</small></div></label>
+    <div id="dpiBox" style="margin-top:10px">
+      <div class="row" style="margin-bottom:10px">
+        <label class="check grow"><input type="checkbox" id="dpiYoutube"><div>YouTube</div></label>
+        <label class="check grow"><input type="checkbox" id="dpiDiscord"><div>Discord</div></label>
+        <label class="check grow"><input type="checkbox" id="dpiTelegram"><div>Telegram</div></label>
+      </div>
+      <label class="check" style="margin-bottom:10px"><input type="checkbox" id="dpiUdpNoise"><div>UDP-шум<small>Помогает для QUIC и голосовых каналов Discord</small></div></label>
+      <label class="f" style="margin-bottom:0"><span>Доп. домены/IP для обхода DPI (по одному на строку)</span><textarea id="dpiCustom" style="min-height:70px" placeholder="example.com"></textarea></label>
+    </div>
+  </div>
+  <div class="card">
     <h2 style="margin-top:0">Сайты</h2>
     <div class="radio">
       <label><input type="radio" name="siteMode" value="all"><div>Весь трафик через VPN<small>Кроме сайтов из списка исключений</small></div></label>
@@ -263,7 +276,8 @@ function render(){
     <button class="btn danger small" onclick="deleteSrv('${s.id}')">✕</button></div>`).join('') || '<div class="card hint">Серверов пока нет. Установите VPN на свой VPS или добавьте ссылку vless://</div>';
   renderStatus();
   const se = st.settings||{};
-  $('#modeSummary').textContent = se.siteMode==='selected' ? 'Через VPN: только выбранные сайты' : (se.ruDirect ? 'Через VPN: всё, кроме российских сайтов' : 'Через VPN: весь трафик');
+  const dpiLabel = se.dpiBypass ? ' · Обход DPI' : '';
+  $('#modeSummary').textContent = (!srv.length && se.dpiBypass) ? 'Обход DPI (без VPS)' : (se.siteMode==='selected' ? 'Через VPN: только выбранные сайты' : (se.ruDirect ? 'Через VPN: всё, кроме российских сайтов' : 'Через VPN: весь трафик')) + dpiLabel;
   $('#appSummary').textContent = se.appMode==='include' ? `Программы: только ${ (se.apps||[]).length } выбранных` : se.appMode==='exclude' ? `Программы: ${(se.apps||[]).length} в исключениях` : 'Программы: все';
 }
 
@@ -274,14 +288,20 @@ function renderSettings(){
   $('#ruDirect').checked = !!se.ruDirect; $('#blockedPreset').checked = !!se.blockedPreset;
   $('#directList').value = (se.directList||[]).join('\n'); $('#proxyList').value = (se.proxyList||[]).join('\n');
   $('#blockAds').checked = !!se.blockAds; $('#ipv6').checked = !!se.ipv6;
+  $('#dpiBypass').checked = !!se.dpiBypass;
+  $('#dpiYoutube').checked = se.dpiYoutube!==false; $('#dpiDiscord').checked = se.dpiDiscord!==false;
+  $('#dpiTelegram').checked = se.dpiTelegram!==false; $('#dpiUdpNoise').checked = se.dpiUdpNoise!==false;
+  $('#dpiCustom').value = (se.dpiCustom||[]).join('\n');
   apps = [...(se.apps||[])]; renderApps(); syncSplit();
 }
 function syncSplit(){
   const m = $('input[name=siteMode]:checked')?.value||'all';
   $('#siteAll').style.display = m==='all'?'':'none'; $('#siteSel').style.display = m==='selected'?'':'none';
   $('#appBox').style.display = ($('input[name=appMode]:checked')?.value||'all')==='all'?'none':'';
+  $('#dpiBox').style.display = $('#dpiBypass').checked ? '' : 'none';
 }
 $$('input[name=siteMode],input[name=appMode]').forEach(r=>r.onchange=syncSplit);
+$('#dpiBypass').onchange=syncSplit;
 function renderApps(){ $('#appChips').innerHTML = apps.map((a,i)=>`<span class="chip">${esc(a)}<button onclick="apps.splice(${i},1);renderApps()">×</button></span>`).join('') || '<span class="hint">Список пуст</span>'; }
 function addApp(n){ n=(n||'').trim(); if(!n) return; if(!/\.exe$/i.test(n) && !n.includes('/') && !n.includes('\\')) n+='.exe'; if(!apps.some(a=>a.toLowerCase()===n.toLowerCase())) apps.push(n); renderApps(); }
 $('#appAdd').onclick=()=>{addApp($('#appInput').value);$('#appInput').value=''};
@@ -296,7 +316,9 @@ $('#saveSplit').onclick=async()=>{
   const lines = id=>$(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
   const s = {siteMode:$('input[name=siteMode]:checked').value, ruDirect:$('#ruDirect').checked, directList:lines('#directList'),
     blockedPreset:$('#blockedPreset').checked, proxyList:lines('#proxyList'), appMode:$('input[name=appMode]:checked').value, apps,
-    ipv6:$('#ipv6').checked, blockAds:$('#blockAds').checked, noFailover:!!(S.state.settings||{}).noFailover};
+    ipv6:$('#ipv6').checked, blockAds:$('#blockAds').checked, noFailover:!!(S.state.settings||{}).noFailover,
+    dpiBypass:$('#dpiBypass').checked, dpiYoutube:$('#dpiYoutube').checked, dpiDiscord:$('#dpiDiscord').checked,
+    dpiTelegram:$('#dpiTelegram').checked, dpiUdpNoise:$('#dpiUdpNoise').checked, dpiCustom:lines('#dpiCustom')};
   if(s.appMode!=='all' && !apps.length){toast('Добавьте хотя бы одну программу');return}
   try{await api_saveSettings(s); await refresh(); toast(S.status.status==='on'?'Сохранено, переподключение…':'Сохранено')}catch(e){toast('Ошибка: '+e)}
 };
@@ -308,8 +330,8 @@ function renderStatus(){
   $('#statusText').textContent = t; $('#statusText').className = 'status' + (st.status==='error'?' err':'');
   let sub='';
   if(st.status==='error') sub = st.error;
-  else if(st.status==='on'){ const s=(S.state.servers||[]).find(x=>x.id===st.connected); sub = (s?s.name+' · ':'') + uptime(st.since); }
-  else if(!(S.state.servers||[]).length) sub = 'Сначала добавьте сервер на вкладке «Серверы»';
+  else if(st.status==='on'){ const s=(S.state.servers||[]).find(x=>x.id===st.connected); sub = (st.connected==='dpi-only'?'Обход DPI (без VPS) · ':(s?s.name+' · ':'')) + uptime(st.since); }
+  else if(!(S.state.servers||[]).length && !(S.state.settings||{}).dpiBypass) sub = 'Добавьте сервер на вкладке «Серверы» или включите «Обход DPI»';
   $('#statusSub').textContent = sub;
 }
 function uptime(ms){ if(!ms) return ''; let s=Math.floor((Date.now()-ms)/1000); const h=Math.floor(s/3600); s%=3600; const m=Math.floor(s/60); s%=60; return `${h?h+' ч ':''}${m} мин ${s} с`; }

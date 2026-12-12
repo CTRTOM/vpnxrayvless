@@ -42,11 +42,22 @@ type Settings struct {
 	// NoFailover disables switching to another saved server when the selected
 	// one does not answer.
 	NoFailover bool `json:"noFailover"`
+	// DPIBypass enables local ByeByeDPI-style TLS ClientHello fragmentation + UDP noise
+	// for YouTube, Discord, Telegram (and custom domains), working with or without a VPS.
+	DPIBypass   bool     `json:"dpiBypass"`
+	DPIYouTube  bool     `json:"dpiYoutube"`
+	DPIDiscord  bool     `json:"dpiDiscord"`
+	DPITelegram bool     `json:"dpiTelegram"`
+	DPIUDPNoise bool     `json:"dpiUdpNoise"`
+	DPICustom   []string `json:"dpiCustom"`
 }
 
 // Defaults returns the default settings.
 func Defaults() Settings {
-	return Settings{SiteMode: "all", AppMode: "all", RuDirect: true, BlockedPreset: true}
+	return Settings{
+		SiteMode: "all", AppMode: "all", RuDirect: true, BlockedPreset: true,
+		DPIYouTube: true, DPIDiscord: true, DPITelegram: true, DPIUDPNoise: true,
+	}
 }
 
 // Options describe the platform.
@@ -158,7 +169,11 @@ func SplitList(entries []string) (domains, ips []string) {
 }
 
 // Build returns the Xray JSON config for the given profile and settings.
+// When p is nil and s.DPIBypass is enabled, builds a standalone local DPI-bypass config (no VPS required).
 func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
+	if p == nil && !s.DPIBypass {
+		return nil, json.Unmarshal([]byte("invalid"), new(any))
+	}
 	if s.SiteMode != "selected" {
 		s.SiteMode = "all"
 	}
@@ -173,7 +188,7 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 	for k, v := range sockopt {
 		proxySockopt[k] = v
 	}
-	if !p.IsIP() {
+	if p != nil && !p.IsIP() {
 		// resolve the server name with the built-in DNS (direct), not the OS resolver
 		proxySockopt["domainStrategy"] = "UseIPv4"
 	}
@@ -188,10 +203,53 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 	if len(sockopt) > 0 {
 		directOut["streamSettings"] = map[string]any{"sockopt": sockopt}
 	}
-	outbounds := []any{
-		p.Outbound("proxy", proxySockopt),
+	var outbounds []any
+	if p != nil {
+		outbounds = append(outbounds, p.Outbound("proxy", proxySockopt))
+	}
+	outbounds = append(outbounds,
 		directOut,
 		map[string]any{"tag": "block", "protocol": "blackhole"},
+	)
+
+	makeDPIOut := func(tag, packets string, udpNoise bool) map[string]any {
+		settings := map[string]any{
+			"domainStrategy": "UseIP",
+			"fragment": map[string]any{
+				"packets":  packets,
+				"length":   "1-3",
+				"interval": "5-10",
+			},
+		}
+		if udpNoise {
+			settings["noises"] = []any{
+				map[string]any{"type": "rand", "packet": "10-20", "delay": "10-16", "applyTo": "ipv4"},
+			}
+		}
+		out := map[string]any{"tag": tag, "protocol": "freedom", "settings": settings}
+		if len(sockopt) > 0 {
+			out["streamSettings"] = map[string]any{"sockopt": sockopt}
+		}
+		return out
+	}
+
+	var dpiDomains, dpiIPs []string
+	if s.DPIBypass {
+		outbounds = append(outbounds, makeDPIOut("dpi-bypass", "tlshello", s.DPIUDPNoise))
+		if s.DPIYouTube {
+			dpiDomains = append(dpiDomains, "geosite:youtube")
+		}
+		if s.DPIDiscord {
+			dpiDomains = append(dpiDomains, "geosite:discord")
+		}
+		if s.DPITelegram {
+			dpiDomains = append(dpiDomains, "geosite:telegram")
+			dpiIPs = append(dpiIPs, "geoip:telegram")
+			outbounds = append(outbounds, makeDPIOut("dpi-bypass-tcp", "1-3", false))
+		}
+		cd, ci := SplitList(s.DPICustom)
+		dpiDomains = append(dpiDomains, cd...)
+		dpiIPs = append(dpiIPs, ci...)
 	}
 
 	var inbounds []any
@@ -228,7 +286,9 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 		queryStrategy = "UseIP"
 	}
 	var servers []any
-	if s.SiteMode == "all" {
+	if p == nil {
+		servers = append(servers, map[string]any{"address": directDNS, "tag": "dns-direct"})
+	} else if s.SiteMode == "all" {
 		dd := append([]string{}, userDirectD...)
 		if s.RuDirect {
 			dd = append(dd, ruDirectDomains...)
@@ -258,17 +318,21 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 
 	var rules []any
 	add := func(r map[string]any) { r["type"] = "field"; rules = append(rules, r) }
-	add(map[string]any{"inboundTag": []string{"dns-proxy"}, "outboundTag": "proxy"})
+	if p != nil {
+		add(map[string]any{"inboundTag": []string{"dns-proxy"}, "outboundTag": "proxy"})
+	}
 	add(map[string]any{"inboundTag": []string{"dns-direct", "dns-module"}, "outboundTag": "direct"})
 	if o.Platform != "socks" {
 		add(map[string]any{"network": "udp", "port": "53", "outboundTag": "dns-out"})
 		add(map[string]any{"network": "tcp", "ip": []string{TunDNS}, "port": "53", "outboundTag": "dns-out"})
 		add(map[string]any{"ip": []string{TunDNS}, "outboundTag": "block"})
 	}
-	if !p.IsIP() {
-		add(map[string]any{"domain": []string{"full:" + p.Address}, "outboundTag": "direct"})
-	} else {
-		add(map[string]any{"ip": []string{p.Address}, "port": p.Port, "outboundTag": "direct"})
+	if p != nil {
+		if !p.IsIP() {
+			add(map[string]any{"domain": []string{"full:" + p.Address}, "outboundTag": "direct"})
+		} else {
+			add(map[string]any{"ip": []string{p.Address}, "port": p.Port, "outboundTag": "direct"})
+		}
 	}
 	if s.BlockAds {
 		add(map[string]any{"domain": adsDomains, "outboundTag": "block"})
@@ -278,37 +342,56 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 	}
 	add(map[string]any{"ip": []string{"geoip:private"}, "outboundTag": "direct"})
 
-	// mode rules; in "include" app mode they only apply to the selected programs
-	modeRule := func(r map[string]any) {
-		if s.AppMode == "include" {
-			r["process"] = s.Apps
+	// Local DPI bypass rules (work standalone without VPS, or offload YouTube/Discord/Telegram from VPS).
+	if s.DPIBypass {
+		if len(dpiDomains) > 0 {
+			add(map[string]any{"domain": dpiDomains, "outboundTag": "dpi-bypass"})
 		}
-		add(r)
+		if len(dpiIPs) > 0 {
+			tag := "dpi-bypass"
+			if s.DPITelegram {
+				tag = "dpi-bypass-tcp"
+			}
+			add(map[string]any{"ip": dpiIPs, "outboundTag": tag})
+		}
+		if p == nil && len(dpiDomains) == 0 && len(dpiIPs) == 0 {
+			add(map[string]any{"port": "443", "outboundTag": "dpi-bypass"})
+		}
 	}
-	if s.SiteMode == "all" {
-		dd, di := append([]string{}, userDirectD...), append([]string{}, userDirectI...)
-		if s.RuDirect {
-			dd = append(dd, ruDirectDomains...)
-			di = append(di, ruDirectIPs...)
+
+	// mode rules; in "include" app mode they only apply to the selected programs
+	if p != nil {
+		modeRule := func(r map[string]any) {
+			if s.AppMode == "include" {
+				r["process"] = s.Apps
+			}
+			add(r)
 		}
-		if len(dd) > 0 {
-			modeRule(map[string]any{"domain": dd, "outboundTag": "direct"})
-		}
-		if len(di) > 0 {
-			modeRule(map[string]any{"ip": di, "outboundTag": "direct"})
-		}
-		modeRule(map[string]any{"network": "tcp,udp", "outboundTag": "proxy"})
-	} else {
-		pd, pi := append([]string{}, userProxyD...), append([]string{}, userProxyI...)
-		if s.BlockedPreset {
-			pd = append(pd, blockedDomains...)
-			pi = append(pi, blockedIPs...)
-		}
-		if len(pd) > 0 {
-			modeRule(map[string]any{"domain": pd, "outboundTag": "proxy"})
-		}
-		if len(pi) > 0 {
-			modeRule(map[string]any{"ip": pi, "outboundTag": "proxy"})
+		if s.SiteMode == "all" {
+			dd, di := append([]string{}, userDirectD...), append([]string{}, userDirectI...)
+			if s.RuDirect {
+				dd = append(dd, ruDirectDomains...)
+				di = append(di, ruDirectIPs...)
+			}
+			if len(dd) > 0 {
+				modeRule(map[string]any{"domain": dd, "outboundTag": "direct"})
+			}
+			if len(di) > 0 {
+				modeRule(map[string]any{"ip": di, "outboundTag": "direct"})
+			}
+			modeRule(map[string]any{"network": "tcp,udp", "outboundTag": "proxy"})
+		} else {
+			pd, pi := append([]string{}, userProxyD...), append([]string{}, userProxyI...)
+			if s.BlockedPreset {
+				pd = append(pd, blockedDomains...)
+				pi = append(pi, blockedIPs...)
+			}
+			if len(pd) > 0 {
+				modeRule(map[string]any{"domain": pd, "outboundTag": "proxy"})
+			}
+			if len(pi) > 0 {
+				modeRule(map[string]any{"ip": pi, "outboundTag": "proxy"})
+			}
 		}
 	}
 	add(map[string]any{"network": "tcp,udp", "outboundTag": "direct"})

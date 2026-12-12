@@ -59,3 +59,25 @@ func TestBuildLoads(t *testing.T) {
 		}
 	}
 }
+
+func TestDPIBypassLoads(t *testing.T) {
+	t.Setenv("XRAY_LOCATION_ASSET", "../geodata/data")
+	base, err := profile.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Defaults()
+	s.DPIBypass = true
+	s.DPICustom = []string{"example.org"}
+	for _, p := range []*profile.Profile{nil, base} {
+		for _, plat := range []string{"windows", "android"} {
+			b, err := Build(p, s, Options{Platform: plat, Interface: "Ethernet"})
+			if err != nil {
+				t.Fatalf("p=%v plat=%s: %v", p != nil, plat, err)
+			}
+			if _, err := core.LoadConfig("json", bytes.NewReader(b)); err != nil {
+				t.Fatalf("LoadConfig p=%v plat=%s: %v", p != nil, plat, err)
+			}
+		}
+	}
+}

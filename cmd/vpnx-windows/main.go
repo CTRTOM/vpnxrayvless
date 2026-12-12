@@ -148,9 +148,13 @@ func (a *app) setStatus(st, errText string) {
 	}
 	v := a.statusLocked()
 	name := ""
-	for _, srv := range a.store.get().Servers {
-		if srv.ID == a.connected {
-			name = srv.Name
+	if a.connected == "dpi-only" {
+		name = "Обход DPI (без VPS)"
+	} else {
+		for _, srv := range a.store.get().Servers {
+			if srv.ID == a.connected {
+				name = srv.Name
+			}
 		}
 	}
 	t := a.tray
@@ -317,19 +321,38 @@ func (a *app) connect() {
 	}
 	st := a.store.get()
 	srv := st.selected()
-	if srv == nil {
-		a.setStatus("error", "Добавьте сервер: установите VPN на VPS или вставьте ссылку vless://")
-		return
-	}
-	first, err := profile.Parse(srv.Link)
-	if err != nil {
-		a.setStatus("error", err.Error())
+	if srv == nil && !st.Settings.DPIBypass {
+		a.setStatus("error", "Добавьте сервер или включите «Обход DPI» в разделе «Раздельный туннель»")
 		return
 	}
 	a.setStatus("connecting", "")
 	phys, err := defaultInterface()
 	if err != nil {
 		a.log("Ошибка: " + err.Error())
+		a.setStatus("error", err.Error())
+		return
+	}
+
+	if srv == nil {
+		a.log("Запуск локального обхода DPI (без VPS) через адаптер " + phys.name)
+		t, err := startTunnel(nil, st.Settings, a.dataDir, phys)
+		if err != nil {
+			a.log("Ошибка: " + err.Error())
+			a.setStatus("error", err.Error())
+			return
+		}
+		a.mu.Lock()
+		a.tun = t
+		a.connected = "dpi-only"
+		a.mu.Unlock()
+		a.log("Обход DPI включён")
+		a.setStatus("on", "")
+		go a.watch(t)
+		return
+	}
+
+	first, err := profile.Parse(srv.Link)
+	if err != nil {
 		a.setStatus("error", err.Error())
 		return
 	}
@@ -409,7 +432,7 @@ func (a *app) watch(t *tunnel) {
 			a.connect()
 			return
 		}
-		if tick%12 != 0 {
+		if tick%12 != 0 || t.profile == nil {
 			continue
 		}
 		if err := probe.Check(t.profile, map[string]any{"interface": t.phys.name}); err != nil {

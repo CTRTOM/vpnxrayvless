@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/xtls/xray-core/core"
 	"golang.org/x/sys/windows"
@@ -90,18 +91,29 @@ func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string, phys *phys
 
 	t := &tunnel{phys: phys, profile: p}
 	// keep the VPN server reachable through the real gateway
-	if ip, err := netip.ParseAddr(p.Address); err == nil && ip.Is4() && phys.gateway.IsValid() {
-		t.hostRoute = netip.PrefixFrom(ip, 32)
-		phys.luid.DeleteRoute(t.hostRoute, phys.gateway)
-		if err := phys.luid.AddRoute(t.hostRoute, phys.gateway, 0); err != nil {
-			t.hostRoute = netip.Prefix{}
+	if p != nil {
+		if ip, err := netip.ParseAddr(p.Address); err == nil && ip.Is4() && phys.gateway.IsValid() {
+			t.hostRoute = netip.PrefixFrom(ip, 32)
+			phys.luid.DeleteRoute(t.hostRoute, phys.gateway)
+			if err := phys.luid.AddRoute(t.hostRoute, phys.gateway, 0); err != nil {
+				t.hostRoute = netip.Prefix{}
+			}
 		}
 	}
 
-	t.inst, err = engine.Start(cfg, assets)
-	if err != nil {
-		t.cleanup()
-		return nil, fmt.Errorf("Xray: %w", err)
+	// Release any stale "VPNX" Wintun adapter left by a previous abnormal exit and retry on ERROR_ALREADY_EXISTS.
+	cleanupStaleWintun(xcfg.TunName)
+	for attempt := 0; attempt < 3; attempt++ {
+		t.inst, err = engine.Start(cfg, assets)
+		if err == nil {
+			break
+		}
+		if !isWintunExistsErr(err) || attempt == 2 {
+			t.cleanup()
+			return nil, fmt.Errorf("Xray: %w", err)
+		}
+		cleanupStaleWintun(xcfg.TunName)
+		time.Sleep(700 * time.Millisecond)
 	}
 
 	var ifc *net.Interface
@@ -233,5 +245,43 @@ var procFlushDNS = windows.NewLazySystemDLL("dnsapi.dll").NewProc("DnsFlushResol
 func flushDNS() {
 	if procFlushDNS.Find() == nil {
 		procFlushDNS.Call()
+	}
+}
+
+func isWintunExistsErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "already exists")
+}
+
+// cleanupStaleWintun opens and immediately closes any orphaned Wintun adapter with the given name
+// so WintunCreateAdapter does not fail with ERROR_ALREADY_EXISTS on first connect or restart.
+func cleanupStaleWintun(adapterName string) {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	dllPath := filepath.Join(filepath.Dir(exe), "wintun.dll")
+	if _, err := os.Stat(dllPath); err != nil {
+		return
+	}
+	dll := windows.NewLazyDLL(dllPath)
+	openProc := dll.NewProc("WintunOpenAdapter")
+	closeProc := dll.NewProc("WintunCloseAdapter")
+	if openProc.Find() != nil || closeProc.Find() != nil {
+		return
+	}
+	namePtr, err := windows.UTF16PtrFromString(adapterName)
+	if err != nil {
+		return
+	}
+	handle, _, _ := openProc.Call(uintptr(unsafe.Pointer(namePtr)))
+	if handle != 0 {
+		closeProc.Call(handle)
 	}
 }

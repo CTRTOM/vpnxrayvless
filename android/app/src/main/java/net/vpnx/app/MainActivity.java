@@ -125,9 +125,9 @@ public class MainActivity extends Activity {
             VpnxService.stop(this);
             return;
         }
-        if (store.selected() == null) {
+        if (store.selected() == null && !store.settings().optBoolean("dpiBypass", false)) {
             startActivity(new Intent(this, ServersActivity.class));
-            Ui.toast(this, "Сначала добавьте сервер");
+            Ui.toast(this, "Добавьте сервер или включите «Обход DPI»");
             return;
         }
         Intent prep = VpnService.prepare(this);

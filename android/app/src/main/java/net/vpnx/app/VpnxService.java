@@ -98,18 +98,19 @@ public class VpnxService extends VpnService {
         stopping = false;
         final int gen = ++generation;
         Store store = new Store(this);
+        JSONObject settings = store.settings();
         Store.Server srv = store.selected();
-        if (srv == null) {
-            shutdown("Добавьте сервер");
+        boolean dpiOnly = srv == null && settings.optBoolean("dpiBypass", false);
+        if (srv == null && !dpiOnly) {
+            shutdown("Добавьте сервер или включите «Обход DPI»");
             return;
         }
-        VpnState.serverName = srv.name;
+        VpnState.serverName = dpiOnly ? "Обход DPI (без VPS)" : srv.name;
         VpnState.set(VpnState.Status.CONNECTING, null);
-        VpnState.log("Подключение к " + srv.name + " (" + srv.address + ")");
-        JSONObject settings = store.settings();
+        VpnState.log(dpiOnly ? "Запуск локального обхода DPI (без VPS)" : "Подключение к " + srv.name + " (" + srv.address + ")");
         try {
             Builder b = new Builder()
-                    .setSession("VPNX " + srv.name)
+                    .setSession("VPNX " + VpnState.serverName)
                     .setMtu(1500)
                     .addAddress("172.19.0.1", 30)
                     .addRoute("0.0.0.0", 0)
@@ -150,13 +151,15 @@ public class VpnxService extends VpnService {
             }
 
             JSONObject req = new JSONObject();
-            req.put("link", srv.link);
-            // selected server first, then the others for failover
             org.json.JSONArray servers = new org.json.JSONArray();
-            servers.put(new JSONObject().put("id", srv.id).put("name", srv.name).put("link", srv.link));
-            if (!settings.optBoolean("noFailover", false)) {
-                for (Store.Server o : store.servers()) {
-                    if (!o.id.equals(srv.id)) servers.put(new JSONObject().put("id", o.id).put("name", o.name).put("link", o.link));
+            if (srv != null) {
+                req.put("link", srv.link);
+                // selected server first, then the others for failover
+                servers.put(new JSONObject().put("id", srv.id).put("name", srv.name).put("link", srv.link));
+                if (!settings.optBoolean("noFailover", false)) {
+                    for (Store.Server o : store.servers()) {
+                        if (!o.id.equals(srv.id)) servers.put(new JSONObject().put("id", o.id).put("name", o.name).put("link", o.link));
+                    }
                 }
             }
             req.put("servers", servers);

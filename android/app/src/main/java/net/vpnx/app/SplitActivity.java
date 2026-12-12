@@ -21,9 +21,9 @@ public class SplitActivity extends Activity {
     private Store store;
     private JSONObject st;
     private RadioButton siteAll, siteSel, appAll, appInc, appExc;
-    private CheckBox ruDirect, blocked, ipv6, ads;
-    private EditText directList, proxyList;
-    private LinearLayout allBox, selBox;
+    private CheckBox ruDirect, blocked, ipv6, ads, dpiBypass, dpiYoutube, dpiDiscord, dpiTelegram, dpiUdpNoise;
+    private EditText directList, proxyList, dpiCustom;
+    private LinearLayout allBox, selBox, dpiBox;
     private TextView appsInfo;
     private Button pickApps;
 
@@ -33,6 +33,25 @@ public class SplitActivity extends Activity {
         store = new Store(this);
         st = store.settings();
         LinearLayout col = Ui.screen(this, "Раздельный туннель", true);
+
+        col.addView(Ui.header(this, "Обход DPI (ByeByeDPI)"));
+        LinearLayout c0 = Ui.card(this);
+        dpiBypass = Ui.check(this, "Включить локальный обход DPI (работает без VPS)",
+                "Фрагментация TLS ClientHello + UDP-шум для YouTube, Discord, Telegram");
+        c0.addView(dpiBypass, Ui.mb(this, 8));
+        dpiBox = Ui.vbox(this);
+        dpiYoutube = Ui.check(this, "YouTube", null);
+        dpiDiscord = Ui.check(this, "Discord", null);
+        dpiTelegram = Ui.check(this, "Telegram", null);
+        dpiUdpNoise = Ui.check(this, "UDP-шум", "Помогает для QUIC и голоса Discord");
+        dpiBox.addView(dpiYoutube, Ui.mb(this, 6));
+        dpiBox.addView(dpiDiscord, Ui.mb(this, 6));
+        dpiBox.addView(dpiTelegram, Ui.mb(this, 6));
+        dpiBox.addView(dpiUdpNoise, Ui.mb(this, 10));
+        dpiCustom = Ui.input(this, "example.com", true);
+        dpiBox.addView(Ui.field(this, "Доп. домены/IP для обхода DPI (по строке)", dpiCustom));
+        c0.addView(dpiBox);
+        col.addView(c0, Ui.mb(this, 8));
 
         col.addView(Ui.header(this, "Сайты"));
         LinearLayout c1 = Ui.card(this);
@@ -103,10 +122,17 @@ public class SplitActivity extends Activity {
         blocked.setChecked(st.optBoolean("blockedPreset"));
         ipv6.setChecked(st.optBoolean("ipv6"));
         ads.setChecked(st.optBoolean("blockAds"));
+        dpiBypass.setChecked(st.optBoolean("dpiBypass", false));
+        dpiYoutube.setChecked(st.optBoolean("dpiYoutube", true));
+        dpiDiscord.setChecked(st.optBoolean("dpiDiscord", true));
+        dpiTelegram.setChecked(st.optBoolean("dpiTelegram", true));
+        dpiUdpNoise.setChecked(st.optBoolean("dpiUdpNoise", true));
+        dpiCustom.setText(String.join("\n", Store.list(st, "dpiCustom")));
         directList.setText(String.join("\n", Store.list(st, "directList")));
         proxyList.setText(String.join("\n", Store.list(st, "proxyList")));
         g1.setOnCheckedChangeListener((g, id) -> sync());
         g2.setOnCheckedChangeListener((g, id) -> sync());
+        dpiBypass.setOnCheckedChangeListener((v, c) -> sync());
         sync();
     }
 
@@ -127,6 +153,7 @@ public class SplitActivity extends Activity {
     private void sync() {
         allBox.setVisibility(siteAll.isChecked() ? View.VISIBLE : View.GONE);
         selBox.setVisibility(siteSel.isChecked() ? View.VISIBLE : View.GONE);
+        dpiBox.setVisibility(dpiBypass.isChecked() ? View.VISIBLE : View.GONE);
         boolean apps = !appAll.isChecked();
         pickApps.setVisibility(apps ? View.VISIBLE : View.GONE);
         appsInfo.setVisibility(apps ? View.VISIBLE : View.GONE);
@@ -154,6 +181,12 @@ public class SplitActivity extends Activity {
             o.put("appMode", appInc.isChecked() ? "include" : appExc.isChecked() ? "exclude" : "all");
             o.put("ipv6", ipv6.isChecked());
             o.put("blockAds", ads.isChecked());
+            o.put("dpiBypass", dpiBypass.isChecked());
+            o.put("dpiYoutube", dpiYoutube.isChecked());
+            o.put("dpiDiscord", dpiDiscord.isChecked());
+            o.put("dpiTelegram", dpiTelegram.isChecked());
+            o.put("dpiUdpNoise", dpiUdpNoise.isChecked());
+            o.put("dpiCustom", lines(dpiCustom));
             store.saveSettings(o);
             st = o;
             if (!finish) return;
