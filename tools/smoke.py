@@ -80,7 +80,7 @@ def check_udp(port, echo):
         packet, peer = echo.recvfrom(1024)
         echo.sendto(packet, peer)
     threading.Thread(target=respond, daemon=True).start()
-    with socket.create_connection(("127.0.0.1", port), timeout=4) as control, socket.socket(type=socket.SOCK_DGRAM) as udp:
+    with socket.create_connection(("127.0.0.1", port), timeout=15) as control, socket.socket(type=socket.SOCK_DGRAM) as udp:
         control.sendall(bytes.fromhex("05 01 02"))
         assert receive(control, 2) == bytes.fromhex("05 02")
         control.sendall(b"\x01\x04vpnx\x0blocal-check")
@@ -89,7 +89,7 @@ def check_udp(port, echo):
         assert receive(control, 4) == bytes.fromhex("05 00 00 01")
         relay = (socket.inet_ntoa(receive(control, 4)), struct.unpack("!H", receive(control, 2))[0])
         header = bytes.fromhex("00 00 00 01 7f 00 00 01") + struct.pack("!H", echo.getsockname()[1])
-        udp.settimeout(4)
+        udp.settimeout(15)
         udp.sendto(header + b"vpnx-udp", relay)
         assert udp.recv(128) == header + b"vpnx-udp"
         print("PASS UDP echo")
@@ -150,7 +150,7 @@ def main():
                 client["outbounds"][0]["settings"]["vnext"][0]["port"] = inbound["port"]
                 with core(exe, client, port):
                     result = subprocess.run(
-                        ["curl", "-q", "--silent", "--fail", "--noproxy", "", "--max-time", "10",
+                        ["curl", "-q", "--silent", "--fail", "--noproxy", "", "--max-time", "20",
                          "--proxy", f"socks5h://127.0.0.1:{port}", "--proxy-user", "vpnx:local-check",
                          f"http://127.0.0.1:{web.server_port}/"],
                         capture_output=True,

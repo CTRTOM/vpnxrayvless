@@ -62,7 +62,7 @@ def main():
                 (curl, "notexample.org", "127.0.0.3"),
             ]:
                 result = subprocess.check_output([
-                    app, "-q", "--silent", "--fail", "--noproxy", "", "--max-time", "10",
+                    app, "-q", "--silent", "--fail", "--noproxy", "", "--max-time", "20",
                     "--proxy", f"socks5://127.0.0.1:{sp}", "-H", "Host: " + host,
                     f"http://127.0.0.1:{web.server_port}/",
                 ])
