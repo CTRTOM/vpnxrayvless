@@ -1,12 +1,23 @@
 {
-  "log": {"loglevel":"warning"},
+  "log": {"loglevel": "warning"},
   "inbounds": [{
-    "listen":"127.0.0.1", "port":10879, "protocol":"socks",
-    "settings":{"auth":"password","accounts":[{"user":"vpnx","pass":"__PASSWORD__"}],"udp":true}
+    "listen": "127.0.0.1", "port": 10879, "protocol": "socks",
+    "settings": {"auth": "password", "accounts": [{"user": "vpnx", "pass": "__PASSWORD__"}], "udp": true}
   }],
   "outbounds": [{
-    "protocol":"vless",
-    "settings":{"vnext":[{"address":"__IP__", "port":443, "users":[{"id":"__UUID__","encryption":"none"}]}]},
-    "streamSettings":{"network":"raw","security":"tls","tlsSettings":{"minVersion":"1.3","pinnedPeerCertSha256":"__PIN__"}}
+    "protocol": "vless",
+    "settings": {"vnext": [{"address": "__IP__", "port": 443, "users": [{"id": "__UUID__", "encryption": "none", "flow": "xtls-rprx-vision"}]}]},
+    "streamSettings": {
+      "network": "raw",
+      "security": "reality",
+      "realitySettings": {
+        "show": false,
+        "fingerprint": "chrome",
+        "serverName": "__SNI__",
+        "publicKey": "__PBK__",
+        "shortId": "__SID__",
+        "spiderX": ""
+      }
+    }
   }]
 }

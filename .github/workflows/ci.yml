@@ -1,0 +1,74 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache build inputs
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: build-cache-${{ hashFiles('tools/fetch.py', 'go.sum') }}
+
+      - name: Build Android APK and Windows ZIP
+        run: bash tools/build.sh
+
+      - name: Run Go unit tests and vet
+        run: |
+          export PATH="$PWD/.build/toolchain/go/bin:$PATH"
+          export GOCACHE="$PWD/.build/go-cache"
+          export GOPATH="$PWD/.build/gopath"
+          export GOMODCACHE="$PWD/.build/go-mod"
+          export GOTOOLCHAIN=local
+          go test -v ./...
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./windows
+
+      - name: Run local VLESS REALITY smoke test
+        run: python3 tools/smoke.py
+
+      - name: Run split-tunnel routing test
+        run: python3 tools/check_routes.py
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum VPNX-arm64.apk VPNX-windows-x64.zip VPNX-installer.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpnx-dist
+          path: |
+            dist/VPNX-arm64.apk
+            dist/VPNX-windows-x64.zip
+            dist/VPNX-installer.zip
+            dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/VPNX-arm64.apk
+            dist/VPNX-windows-x64.zip
+            dist/VPNX-installer.zip
+            dist/SHA256SUMS

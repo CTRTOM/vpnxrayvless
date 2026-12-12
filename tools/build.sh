@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+version=$(tr -d '[:space:]' < VERSION)
 b=$root/.build
 mkdir -p dist "$b"
 python3 tools/fetch.py
@@ -31,11 +32,11 @@ if [[ ! -f $b/debug.p12 ]]; then
 fi
 "$sdk/apksigner" sign --ks "$b/debug.p12" --ks-pass pass:android --out "$stage/VPNX-arm64.apk" "$stage/aligned.apk"
 "$sdk/apksigner" verify "$stage/VPNX-arm64.apk"
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o "$stage/win/VPNX.exe" ./windows
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-H=windowsgui -s -w" -o "$stage/win/VPNX.exe" ./windows
 unzip -q "$b/windows.zip" xray.exe wintun.dll LICENSE LICENSE-Wintun -d "$stage/win"
 (cd "$stage/win" && zip -q "$stage/VPNX-windows-x64.zip" *)
 mv "$stage/VPNX-arm64.apk" "$stage/VPNX-windows-x64.zip" dist/
-zip -q "$stage/VPNX-installer.zip" deploy.py server/configure.py server/install.sh server/vpnxray.service README.md
+zip -q "$stage/VPNX-installer.zip" deploy.py server/configure.py server/install.sh server/vpnxray.service README.md VERSION
 mv "$stage/VPNX-installer.zip" dist/
-(cd dist && zip -q -0 "$stage/VPNX-0.2.0-Android-Windows.zip" VPNX-arm64.apk VPNX-windows-x64.zip)
-mv "$stage/VPNX-0.2.0-Android-Windows.zip" dist/
+(cd dist && zip -q -0 "$stage/VPNX-$version-Android-Windows.zip" VPNX-arm64.apk VPNX-windows-x64.zip)
+mv "$stage/VPNX-$version-Android-Windows.zip" dist/

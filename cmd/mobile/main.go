@@ -40,6 +40,9 @@ func main() {
 		result = string(data)
 	case "validate":
 		_, err = clientconfig.Domains(request.Rules.Sites)
+		if err == nil {
+			err = clientconfig.ValidateDPI(request.Rules.DPI)
+		}
 	default:
 		os.Exit(1)
 	}
