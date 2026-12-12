@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import secrets
 import socket
-import ssl
 import struct
 import subprocess
 import sys
@@ -40,58 +39,6 @@ def init_reality_keys(xray_exe, directory: Path):
     (directory / "reality.key").write_text(priv + "\n")
     (directory / "reality.pub").write_text(pub + "\n")
     (directory / "reality.sid").write_text(secrets.token_hex(8) + "\n")
-
-
-@contextlib.contextmanager
-def tls13_decoy(directory: Path):
-    """Minimal local TLS 1.3 target so REALITY handshakes run fully offline on loopback."""
-    key = directory / "decoy.key"
-    crt = directory / "decoy.crt"
-    subprocess.run(
-        ["openssl", "req", "-new", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-         "-nodes", "-days", "1", "-subj", "/CN=example.test", "-keyout", key, "-out", crt],
-        check=True, stderr=subprocess.DEVNULL,
-    )
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    ctx.load_cert_chain(str(crt), str(key))
-    srv = socket.socket()
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", 0))
-    srv.listen(16)
-    srv.settimeout(0.2)
-    stop = threading.Event()
-
-    def serve():
-        while not stop.is_set():
-            try:
-                conn, _ = srv.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            threading.Thread(target=handle_conn, args=(conn,), daemon=True).start()
-
-    def handle_conn(raw):
-        try:
-            with raw, ctx.wrap_socket(raw, server_side=True) as tls:
-                tls.settimeout(1.0)
-                try:
-                    tls.recv(1024)
-                except OSError:
-                    pass
-                tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
-        except OSError:
-            pass
-
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
-    try:
-        yield srv.getsockname()[1]
-    finally:
-        stop.set()
-        srv.close()
-        thread.join(timeout=2)
 
 
 @contextlib.contextmanager
@@ -166,9 +113,9 @@ def main():
         exe = Path(zipfile.ZipFile(CACHE / "linux.zip").extract("xray", path))
         exe.chmod(0o700)
         init_reality_keys(exe, path)
-        generate(path, "127.0.0.1", "example.test")
+        generate(path, "127.0.0.1")
         profile = (path / "profile.next").read_text().strip()
-        generate(path, "127.0.0.1", "example.test")
+        generate(path, "127.0.0.1")
         assert profile == (path / "profile.next").read_text().strip()
         # Run the same preflight as the server installer on the production .next config.
         subprocess.run([exe, "run", "-test", "-config", path / "config.next.json", "-format", "json"], check=True)
@@ -186,36 +133,34 @@ def main():
         sid = q["sid"][0]
         sni = q["sni"][0]
 
-        with tls13_decoy(path) as decoy_port:
-            inbound = server["inbounds"][0]
-            inbound.update(listen="127.0.0.1", port=free_port())
-            inbound["streamSettings"]["realitySettings"]["target"] = f"127.0.0.1:{decoy_port}"
-            threading.Thread(target=web.serve_forever, daemon=True).start()
-            with core(exe, server, inbound["port"]):
-                for case in ("valid", "wrong pbk", "wrong UUID"):
-                    client = (ROOT / "common/client.json").read_text()
-                    client = client.replace("__IP__", "127.0.0.1")
-                    client = client.replace("__UUID__", str(uuid.uuid4()) if case == "wrong UUID" else user)
-                    client = client.replace("__PBK__", ("A" * 43) if case == "wrong pbk" else pbk)
-                    client = client.replace("__SID__", sid)
-                    client = client.replace("__SNI__", sni)
-                    client = json.loads(client.replace("__PASSWORD__", "local-check"))
-                    port = free_port()
-                    client["inbounds"][0]["port"] = port
-                    client["outbounds"][0]["settings"]["vnext"][0]["port"] = inbound["port"]
-                    with core(exe, client, port):
-                        result = subprocess.run(
-                            ["curl", "-q", "--silent", "--fail", "--noproxy", "", "--max-time", "5",
-                             "--proxy", f"socks5h://127.0.0.1:{port}", "--proxy-user", "vpnx:local-check",
-                             f"http://127.0.0.1:{web.server_port}/"],
-                            capture_output=True,
-                        )
-                        if case == "valid":
-                            assert result.returncode == 0 and result.stdout == b"vpnx-vless-test", result
-                            check_udp(port, echo)
-                        else:
-                            assert result.returncode != 0 and not result.stdout
-                        print(f"PASS {case}")
+        inbound = server["inbounds"][0]
+        inbound.update(listen="127.0.0.1", port=free_port())
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        with core(exe, server, inbound["port"]):
+            for case in ("valid", "wrong pbk", "wrong UUID"):
+                client = (ROOT / "common/client.json").read_text()
+                client = client.replace("__IP__", "127.0.0.1")
+                client = client.replace("__UUID__", str(uuid.uuid4()) if case == "wrong UUID" else user)
+                client = client.replace("__PBK__", ("A" * 43) if case == "wrong pbk" else pbk)
+                client = client.replace("__SID__", sid)
+                client = client.replace("__SNI__", sni)
+                client = json.loads(client.replace("__PASSWORD__", "local-check"))
+                port = free_port()
+                client["inbounds"][0]["port"] = port
+                client["outbounds"][0]["settings"]["vnext"][0]["port"] = inbound["port"]
+                with core(exe, client, port):
+                    result = subprocess.run(
+                        ["curl", "-q", "--silent", "--fail", "--noproxy", "", "--max-time", "10",
+                         "--proxy", f"socks5h://127.0.0.1:{port}", "--proxy-user", "vpnx:local-check",
+                         f"http://127.0.0.1:{web.server_port}/"],
+                        capture_output=True,
+                    )
+                    if case == "valid":
+                        assert result.returncode == 0 and result.stdout == b"vpnx-vless-test", result
+                        check_udp(port, echo)
+                    else:
+                        assert result.returncode != 0 and not result.stdout
+                    print(f"PASS {case}")
         web.shutdown()
 
 

@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import sys
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import NamedTemporaryFile
@@ -21,19 +22,31 @@ FILES = {
     "buildtools.zip": (SDK + "build-tools_r35_linux.zip", "2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc"),
 }
 
+
 def fetch(name):
     url, digest = FILES[name]
     target = CACHE / name
     algorithm = "sha1" if len(digest) == 40 else "sha256"
     if target.exists() and hashlib.new(algorithm, target.read_bytes()).hexdigest() == digest:
         return
-    with urllib.request.urlopen(url, timeout=120) as response:
-        data = response.read()
-    if hashlib.new(algorithm, data).hexdigest() != digest:
-        raise ValueError(f"Checksum mismatch: {name}")
-    with NamedTemporaryFile(dir=CACHE, delete=False) as tmp:
-        tmp.write(data)
-    Path(tmp.name).replace(target)
+    last_err = None
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "vpnx-build/1.4"})
+            with urllib.request.urlopen(req, timeout=120) as response:
+                data = response.read()
+            if hashlib.new(algorithm, data).hexdigest() != digest:
+                raise ValueError(f"Checksum mismatch: {name}")
+            with NamedTemporaryFile(dir=CACHE, delete=False) as tmp:
+                tmp.write(data)
+            Path(tmp.name).replace(target)
+            return
+        except Exception as exc:
+            last_err = exc
+            if attempt < 3:
+                time.sleep(2 ** attempt)
+    raise RuntimeError(f"Failed to fetch {name}: {last_err}") from last_err
+
 
 if __name__ == "__main__":
     CACHE.mkdir(exist_ok=True)

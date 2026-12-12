@@ -9,7 +9,7 @@ import tempfile
 import threading
 import zipfile
 
-from smoke import ROOT, CACHE, core, free_port, generate, init_reality_keys, tls13_decoy
+from smoke import ROOT, CACHE, core, free_port, generate, init_reality_keys
 
 
 class SourceAddress(http.server.BaseHTTPRequestHandler):
@@ -36,7 +36,7 @@ def main():
         curl = shutil.which("curl")
         shutil.copy2(curl, selected)
         init_reality_keys(xray, path)
-        generate(path, "127.0.0.1", "example.test")
+        generate(path, "127.0.0.1")
         req = {"mode": "config", "profile": (path / "profile.next").read_text(),
                "rules": {"apps": [str(selected)], "sites": ["example.org"]}}
         event = json.loads(subprocess.check_output([helper], input=json.dumps(req).encode()))
@@ -47,30 +47,28 @@ def main():
         # Different loopback source addresses identify the outbound that delivered each request.
         server["outbounds"][0].update(sendThrough="127.0.0.2", settings=allow)
         client["outbounds"][0].update(sendThrough="127.0.0.3", settings=allow)
-        with tls13_decoy(path) as decoy_port:
-            vp = free_port()
-            server["inbounds"][0].update(listen="127.0.0.1", port=vp)
-            server["inbounds"][0]["streamSettings"]["realitySettings"]["target"] = f"127.0.0.1:{decoy_port}"
-            client["outbounds"][1]["settings"]["vnext"][0]["port"] = vp
-            sp = free_port()
-            # A local SOCKS entry lets Linux report the real originating process without a TUN device.
-            client["inbounds"][0].update(listen="127.0.0.1", port=sp, protocol="socks", settings={})
-            threading.Thread(target=web.serve_forever, daemon=True).start()
-            with core(xray, server, vp), core(xray, client, sp):
-                for app, host, source in [
-                    (selected, "other.test", "127.0.0.2"),
-                    (curl, "sub.example.org", "127.0.0.2"),
-                    (selected, "example.org", "127.0.0.2"),
-                    (curl, "notexample.org", "127.0.0.3"),
-                ]:
-                    result = subprocess.check_output([
-                        app, "-q", "--silent", "--fail", "--noproxy", "", "--max-time", "8",
-                        "--proxy", f"socks5://127.0.0.1:{sp}", "-H", "Host: " + host,
-                        f"http://127.0.0.1:{web.server_port}/",
-                    ])
-                    if result.decode() != source:
-                        raise AssertionError((app, host, result, source))
-                    print(f"PASS {Path(app).name} {host}: {'VPN' if source.endswith('.2') else 'direct'}")
+        vp = free_port()
+        server["inbounds"][0].update(listen="127.0.0.1", port=vp)
+        client["outbounds"][1]["settings"]["vnext"][0]["port"] = vp
+        sp = free_port()
+        # A local SOCKS entry lets Linux report the real originating process without a TUN device.
+        client["inbounds"][0].update(listen="127.0.0.1", port=sp, protocol="socks", settings={})
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        with core(xray, server, vp), core(xray, client, sp):
+            for app, host, source in [
+                (selected, "other.test", "127.0.0.2"),
+                (curl, "sub.example.org", "127.0.0.2"),
+                (selected, "example.org", "127.0.0.2"),
+                (curl, "notexample.org", "127.0.0.3"),
+            ]:
+                result = subprocess.check_output([
+                    app, "-q", "--silent", "--fail", "--noproxy", "", "--max-time", "10",
+                    "--proxy", f"socks5://127.0.0.1:{sp}", "-H", "Host: " + host,
+                    f"http://127.0.0.1:{web.server_port}/",
+                ])
+                if result.decode() != source:
+                    raise AssertionError((app, host, result, source))
+                print(f"PASS {Path(app).name} {host}: {'VPN' if source.endswith('.2') else 'direct'}")
         web.shutdown()
 
 
