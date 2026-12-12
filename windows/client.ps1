@@ -41,6 +41,11 @@ function Send-Cmd($obj) {
     }
 }
 
+$appIcon = [Drawing.SystemIcons]::Shield
+if ($prefs.exe -and (Test-Path $prefs.exe)) {
+    try { $appIcon = [Drawing.Icon]::ExtractAssociatedIcon($prefs.exe) } catch {}
+}
+
 $form = New-Object Windows.Forms.Form
 $form.Text = 'VPNX'
 $form.AutoScaleMode = 'Dpi'
@@ -48,7 +53,7 @@ $form.Font = New-Object Drawing.Font('Segoe UI', 9.5)
 $form.ClientSize = New-Object Drawing.Size(620, 460)
 $form.MinimumSize = New-Object Drawing.Size(580, 440)
 $form.StartPosition = 'CenterScreen'
-$form.Icon = [Drawing.SystemIcons]::Shield
+$form.Icon = $appIcon
 
 $tabs = New-Object Windows.Forms.TabControl
 $tabs.Dock = 'Fill'
@@ -221,7 +226,7 @@ $null = $trayMenu.Items.Add('-')
 $trayExit = $trayMenu.Items.Add('Выход')
 
 $tray = New-Object Windows.Forms.NotifyIcon
-$tray.Icon = [Drawing.SystemIcons]::Shield
+$tray.Icon = $appIcon
 $tray.Text = 'VPNX — Отключено'
 $tray.ContextMenuStrip = $trayMenu
 $tray.Visible = $true

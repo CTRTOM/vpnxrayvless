@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,7 +21,6 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unicode/utf16"
 	"unsafe"
 	"vpnx/clientconfig"
 	"vpnx/server"
@@ -352,13 +350,22 @@ func runGUI() error {
 	}
 
 	powershell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	var script bytes.Buffer
-	if err := binary.Write(&script, binary.LittleEndian, utf16.Encode([]rune(dialog))); err != nil {
+	// Write UTF-8 BOM script file to avoid Windows CreateProcess 32KB command-line limit with -EncodedCommand.
+	scriptFile, err := os.CreateTemp(dir, "ui-*.ps1")
+	if err != nil {
 		return err
 	}
-	encoded := base64.StdEncoding.EncodeToString(script.Bytes())
+	scriptPath := scriptFile.Name()
+	defer os.Remove(scriptPath)
+	if _, err := scriptFile.WriteString("\xef\xbb\xbf" + dialog); err != nil {
+		scriptFile.Close()
+		return err
+	}
+	if err := scriptFile.Close(); err != nil {
+		return err
+	}
 
-	ui := exec.Command(powershell, "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-EncodedCommand", encoded)
+	ui := exec.Command(powershell, "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath)
 	ui.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow, HideWindow: true}
 	uiIn, err := ui.StdinPipe()
 	if err != nil {
@@ -383,7 +390,11 @@ func runGUI() error {
 		_, _ = uiIn.Write(append(data, '\n'))
 	}
 
-	initJSON, _ := json.Marshal(prefs)
+	initPayload := struct {
+		settings
+		Exe string `json:"exe"`
+	}{settings: prefs, Exe: self}
+	initJSON, _ := json.Marshal(initPayload)
 	_, _ = uiIn.Write(append(initJSON, '\n'))
 	if startupWarn != "" {
 		send(guiEvent{Type: "log", Text: startupWarn})
