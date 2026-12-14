@@ -81,3 +81,23 @@ func TestDPIBypassLoads(t *testing.T) {
 		}
 	}
 }
+
+func TestTUNBlocksMulticastAndDisabledIPv6(t *testing.T) {
+	t.Setenv("XRAY_LOCATION_ASSET", "../geodata/data")
+	base, err := profile.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Defaults()
+	s.IPv6 = false
+	b, err := Build(base, s, Options{Platform: "windows", Interface: "Ethernet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"224.0.0.0/4"`)) || !bytes.Contains(b, []byte(`"::/0"`)) {
+		t.Fatalf("expected multicast and disabled IPv6 block rules")
+	}
+	if _, err := core.LoadConfig("json", bytes.NewReader(b)); err != nil {
+		t.Fatal(err)
+	}
+}

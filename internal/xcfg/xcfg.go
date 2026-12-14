@@ -337,6 +337,13 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 	if s.BlockAds {
 		add(map[string]any{"domain": adsDomains, "outboundTag": "block"})
 	}
+	// Drop multicast, broadcast, link-local, and TUN subnet traffic inside TUN so Windows cannot loop it back via direct freedom sockets.
+	if o.Platform != "socks" {
+		add(map[string]any{"ip": []string{"224.0.0.0/4", "255.255.255.255/32", "169.254.0.0/16", "172.19.0.0/30", "ff00::/8", "fe80::/10"}, "outboundTag": "block"})
+		if !s.IPv6 {
+			add(map[string]any{"ip": []string{"::/0"}, "outboundTag": "block"})
+		}
+	}
 	if s.AppMode == "exclude" {
 		add(map[string]any{"process": s.Apps, "outboundTag": "direct"})
 	}
