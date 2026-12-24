@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 
 	"vpnx/internal/profile"
@@ -19,6 +20,10 @@ const (
 	TunMask6 = 126
 	TunDNS   = "172.19.0.2"
 	TunMTU   = 1500
+
+	ReversePortalDomain = "pc.vpnx.internal"
+	ReversePublicHost   = "pc.vpnx"
+	ReversePublicIP     = "10.99.0.1"
 
 	proxyDNS  = "https://1.1.1.1/dns-query"
 	directDNS = "https://8.8.8.8/dns-query"
@@ -50,6 +55,10 @@ type Settings struct {
 	DPITelegram bool     `json:"dpiTelegram"`
 	DPIUDPNoise bool     `json:"dpiUdpNoise"`
 	DPICustom   []string `json:"dpiCustom"`
+	// ReverseEnabled exposes a local PC service (ReverseTarget, e.g. "127.0.0.1:8190")
+	// to other VPNX clients through the VPS using Xray reverse proxy.
+	ReverseEnabled bool   `json:"reverseEnabled"`
+	ReverseTarget  string `json:"reverseTarget"`
 }
 
 // Defaults returns the default settings.
@@ -57,7 +66,32 @@ func Defaults() Settings {
 	return Settings{
 		SiteMode: "all", AppMode: "all", RuDirect: true, BlockedPreset: true,
 		DPIYouTube: true, DPIDiscord: true, DPITelegram: true, DPIUDPNoise: true,
+		ReverseTarget: "127.0.0.1:8190",
 	}
+}
+
+// NormalizeReverseTarget validates a local target ("8190" or "127.0.0.1:8190")
+// and returns canonical "host:port", or "" if invalid.
+func NormalizeReverseTarget(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if p, err := strconv.Atoi(s); err == nil {
+		if p < 1 || p > 65535 {
+			return ""
+		}
+		return "127.0.0.1:" + strconv.Itoa(p)
+	}
+	host, portStr, err := net.SplitHostPort(s)
+	if err != nil || host == "" {
+		return ""
+	}
+	p, err := strconv.Atoi(portStr)
+	if err != nil || p < 1 || p > 65535 {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(p))
 }
 
 // Options describe the platform.
@@ -212,6 +246,18 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 		map[string]any{"tag": "block", "protocol": "blackhole"},
 	)
 
+	reverseTarget := ""
+	if p != nil && s.ReverseEnabled && o.Platform == "windows" {
+		reverseTarget = NormalizeReverseTarget(s.ReverseTarget)
+		if reverseTarget != "" {
+			outbounds = append(outbounds, map[string]any{
+				"tag":      "local-reverse",
+				"protocol": "freedom",
+				"settings": map[string]any{"redirect": reverseTarget},
+			})
+		}
+	}
+
 	makeDPIOut := func(tag, packets string, udpNoise bool) map[string]any {
 		settings := map[string]any{
 			"domainStrategy": "UseIP",
@@ -315,9 +361,18 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 		"queryStrategy": queryStrategy,
 		"tag":           "dns-module",
 	}
+	if p != nil {
+		dns["hosts"] = map[string]any{
+			ReversePublicHost: ReversePublicIP,
+		}
+	}
 
 	var rules []any
 	add := func(r map[string]any) { r["type"] = "field"; rules = append(rules, r) }
+	if reverseTarget != "" {
+		add(map[string]any{"inboundTag": []string{"pc-bridge"}, "domain": []string{"full:" + ReversePortalDomain}, "outboundTag": "proxy"})
+		add(map[string]any{"inboundTag": []string{"pc-bridge"}, "outboundTag": "local-reverse"})
+	}
 	if p != nil {
 		add(map[string]any{"inboundTag": []string{"dns-proxy"}, "outboundTag": "proxy"})
 	}
@@ -346,6 +401,11 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 	}
 	if s.AppMode == "exclude" {
 		add(map[string]any{"process": s.Apps, "outboundTag": "direct"})
+	}
+	if p != nil {
+		// Always send private VPNX reverse-proxy addresses through the VPS tunnel, even in split-tunnel mode.
+		add(map[string]any{"domain": []string{"domain:" + ReversePublicHost}, "outboundTag": "proxy"})
+		add(map[string]any{"ip": []string{ReversePublicIP + "/32"}, "outboundTag": "proxy"})
 	}
 	add(map[string]any{"ip": []string{"geoip:private"}, "outboundTag": "direct"})
 
@@ -420,6 +480,13 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 		"policy": map[string]any{
 			"levels": map[string]any{"0": map[string]any{"handshake": 6, "connIdle": 300, "uplinkOnly": 1, "downlinkOnly": 1}},
 		},
+	}
+	if reverseTarget != "" {
+		cfg["reverse"] = map[string]any{
+			"bridges": []any{
+				map[string]any{"tag": "pc-bridge", "domain": ReversePortalDomain},
+			},
+		}
 	}
 	return json.MarshalIndent(cfg, "", "  ")
 }

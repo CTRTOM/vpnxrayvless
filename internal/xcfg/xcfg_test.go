@@ -101,3 +101,40 @@ func TestTUNBlocksMulticastAndDisabledIPv6(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReverseProxyLoads(t *testing.T) {
+	t.Setenv("XRAY_LOCATION_ASSET", "../geodata/data")
+	if got := NormalizeReverseTarget("8190"); got != "127.0.0.1:8190" {
+		t.Fatalf("NormalizeReverseTarget(8190) = %q", got)
+	}
+	if got := NormalizeReverseTarget("127.0.0.1:8190"); got != "127.0.0.1:8190" {
+		t.Fatalf("NormalizeReverseTarget(127.0.0.1:8190) = %q", got)
+	}
+	if got := NormalizeReverseTarget("bad"); got != "" {
+		t.Fatalf("NormalizeReverseTarget(bad) = %q", got)
+	}
+	base, err := profile.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Defaults()
+	s.ReverseEnabled = true
+	s.ReverseTarget = "8190"
+	b, err := Build(base, s, Options{Platform: "windows", Interface: "Ethernet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"pc-bridge"`, `"pc.vpnx.internal"`, `"local-reverse"`, `"127.0.0.1:8190"`, `"pc.vpnx"`, `"10.99.0.1"`} {
+		if !bytes.Contains(b, []byte(want)) {
+			t.Fatalf("missing %s in reverse config", want)
+		}
+	}
+	if _, err := core.LoadConfig("json", bytes.NewReader(b)); err != nil {
+		t.Fatalf("bridge LoadConfig: %v", err)
+	}
+	// Verify server portal config snippet loads cleanly too.
+	serverPortal := `{"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":10443,"protocol":"vless","settings":{"clients":[{"id":"6b8b807c-e631-448c-89f2-6b7bdfaa01ec"}],"decryption":"none"}}],"outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"block","protocol":"blackhole"}],"reverse":{"portals":[{"tag":"pc-portal","domain":"pc.vpnx.internal"}]},"routing":{"domainStrategy":"IPIfNonMatch","rules":[{"type":"field","domain":["full:pc.vpnx.internal","domain:pc.vpnx"],"outboundTag":"pc-portal"},{"type":"field","ip":["10.99.0.1/32"],"outboundTag":"pc-portal"},{"type":"field","ip":["geoip:private"],"outboundTag":"block"}]}}`
+	if _, err := core.LoadConfig("json", bytes.NewReader([]byte(serverPortal))); err != nil {
+		t.Fatalf("portal LoadConfig: %v", err)
+	}
+}

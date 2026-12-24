@@ -330,10 +330,17 @@ write_config() {
     {"tag": "direct", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4v6"}},
     {"tag": "block", "protocol": "blackhole"}
   ],
+  "reverse": {
+    "portals": [
+      {"tag": "pc-portal", "domain": "pc.vpnx.internal"}
+    ]
+  },
   "dns": {"servers": ["https+local://1.1.1.1/dns-query", "https+local://8.8.8.8/dns-query", "localhost"], "queryStrategy": "UseIP"},
   "routing": {
     "domainStrategy": "IPIfNonMatch",
     "rules": [
+      {"type": "field", "domain": ["full:pc.vpnx.internal", "domain:pc.vpnx"], "outboundTag": "pc-portal"},
+      {"type": "field", "ip": ["10.99.0.1/32"], "outboundTag": "pc-portal"},
       {"type": "field", "ip": ["geoip:private"], "outboundTag": "block"},
       {"type": "field", "protocol": ["bittorrent"], "outboundTag": "block"},
       {"type": "field", "port": "25,465,587", "outboundTag": "block"}
@@ -540,6 +547,11 @@ cmd_check() {
     if ss -Hlun "sport = :$PORT" | grep -q .; then ck ok "UDP $PORT (Hysteria2) принимает подключения"; else ck fail "UDP $PORT не слушается"; fi
   else
     ck warn "Hysteria2 не настроен — нажмите «Установить», чтобы обновить сервер"
+  fi
+  if grep -q '"pc-portal"' "$CONFIG"; then
+    ck ok "Xray Reverse (удалённый доступ к ПК) включён"
+  else
+    ck warn "Xray Reverse не настроен — нажмите «Установить», чтобы обновить сервер"
   fi
   local r
   r=$(probe_sni "$SNI")
