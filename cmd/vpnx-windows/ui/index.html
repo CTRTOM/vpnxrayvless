@@ -204,7 +204,10 @@ details summary{cursor:pointer;color:var(--muted);margin:6px 0 10px}
     <h2 style="margin-top:0">Удалённый доступ к ПК (Xray Reverse)</h2>
     <label class="check"><input type="checkbox" id="reverseEnabled"><div>Пробросить локальный сервис в VPN для телефона<small>Доступно только внутри VPNX по адресу <code>http://pc.vpnx:8190</code> или <code>http://10.99.0.1:8190</code>. Порт не открывается в интернет. Требуется обновление сервера (нажмите «Установить» на вкладке «Серверы»).</small></div></label>
     <div id="reverseBox" style="margin-top:10px">
-      <label class="f" style="margin-bottom:0"><span>Локальный адрес и порт (например 127.0.0.1:8190 или 8190)</span><input type="text" id="reverseTarget" placeholder="127.0.0.1:8190"></label>
+      <div class="row">
+        <label class="f grow" style="margin-bottom:0"><span>Локальный адрес и порт (например 127.0.0.1:8190 или 8190)</span><input type="text" id="reverseTarget" placeholder="127.0.0.1:8190"></label>
+        <label class="f grow" style="margin-bottom:0"><span>Пароль доступа (логин любой, например vpnx)</span><input type="password" id="reversePassword" placeholder="Без пароля"></label>
+      </div>
     </div>
   </div>
   <div class="card">
@@ -301,6 +304,7 @@ function renderSettings(){
   $('#dpiCustom').value = (se.dpiCustom||[]).join('\n');
   $('#reverseEnabled').checked = !!se.reverseEnabled;
   $('#reverseTarget').value = se.reverseTarget || '127.0.0.1:8190';
+  $('#reversePassword').value = se.reversePassword || '';
   apps = [...(se.apps||[])]; renderApps(); syncSplit();
 }
 function syncSplit(){
@@ -330,7 +334,7 @@ $('#saveSplit').onclick=async()=>{
     ipv6:$('#ipv6').checked, blockAds:$('#blockAds').checked, noFailover:!!(S.state.settings||{}).noFailover,
     dpiBypass:$('#dpiBypass').checked, dpiYoutube:$('#dpiYoutube').checked, dpiDiscord:$('#dpiDiscord').checked,
     dpiTelegram:$('#dpiTelegram').checked, dpiUdpNoise:$('#dpiUdpNoise').checked, dpiCustom:lines('#dpiCustom'),
-    reverseEnabled:$('#reverseEnabled').checked, reverseTarget:$('#reverseTarget').value.trim()};
+    reverseEnabled:$('#reverseEnabled').checked, reverseTarget:$('#reverseTarget').value.trim(), reversePassword:$('#reversePassword').value};
   if(s.appMode!=='all' && !apps.length){toast('Добавьте хотя бы одну программу');return}
   try{await api_saveSettings(s); await refresh(); toast(S.status.status==='on'?'Сохранено, переподключение…':'Сохранено')}catch(e){toast('Ошибка: '+e)}
 };

@@ -57,8 +57,9 @@ type Settings struct {
 	DPICustom   []string `json:"dpiCustom"`
 	// ReverseEnabled exposes a local PC service (ReverseTarget, e.g. "127.0.0.1:8190")
 	// to other VPNX clients through the VPS using Xray reverse proxy.
-	ReverseEnabled bool   `json:"reverseEnabled"`
-	ReverseTarget  string `json:"reverseTarget"`
+	ReverseEnabled  bool   `json:"reverseEnabled"`
+	ReverseTarget   string `json:"reverseTarget"`
+	ReversePassword string `json:"reversePassword"`
 }
 
 // Defaults returns the default settings.
@@ -99,8 +100,9 @@ type Options struct {
 	Platform    string // "android", "windows", "socks"
 	Interface   string // windows: physical interface to bind outgoing sockets to
 	SocksListen string // socks: host:port
-	LogLevel    string
-	LogFile     string // error log file (empty: stdout)
+	LogLevel      string
+	LogFile       string // error log file (empty: stdout)
+	ReverseListen string // windows: local auth proxy address when ReversePassword is set
 }
 
 var (
@@ -248,7 +250,11 @@ func Build(p *profile.Profile, s Settings, o Options) ([]byte, error) {
 
 	reverseTarget := ""
 	if p != nil && s.ReverseEnabled && o.Platform == "windows" {
-		reverseTarget = NormalizeReverseTarget(s.ReverseTarget)
+		if o.ReverseListen != "" {
+			reverseTarget = NormalizeReverseTarget(o.ReverseListen)
+		} else {
+			reverseTarget = NormalizeReverseTarget(s.ReverseTarget)
+		}
 		if reverseTarget != "" {
 			outbounds = append(outbounds, map[string]any{
 				"tag":      "local-reverse",

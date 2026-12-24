@@ -3,10 +3,14 @@
 package main
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httputil"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +74,33 @@ type tunnel struct {
 	phys      *physIface
 	hostRoute netip.Prefix
 	tunLUID   winipcfg.LUID
+	authSrv   *http.Server
+}
+
+func startReverseAuthProxy(target, password string) (*http.Server, string, error) {
+	u, err := url.Parse("http://" + target)
+	if err != nil {
+		return nil, "", err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", err
+	}
+	proxy := httputil.NewSingleHostReverseProxy(u)
+	want := []byte(password)
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, pass, ok := r.BasicAuth()
+			if !ok || subtle.ConstantTimeCompare([]byte(pass), want) != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="VPNX"`)
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}),
+	}
+	go srv.Serve(ln)
+	return srv, ln.Addr().String(), nil
 }
 
 // startTunnel runs Xray for p (already probed) over the physical interface phys.
@@ -83,13 +114,26 @@ func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string, phys *phys
 	if fi, err := os.Stat(logFile); err == nil && fi.Size() > 2<<20 {
 		os.Remove(logFile)
 	}
-	cfg, err := xcfg.Build(p, s, xcfg.Options{Platform: "windows", Interface: phys.name, LogFile: logFile})
+	var authSrv *http.Server
+	revListen := ""
+	if p != nil && s.ReverseEnabled && s.ReversePassword != "" {
+		if target := xcfg.NormalizeReverseTarget(s.ReverseTarget); target != "" {
+			authSrv, revListen, err = startReverseAuthProxy(target, s.ReversePassword)
+			if err != nil {
+				return nil, fmt.Errorf("прокси авторизации: %w", err)
+			}
+		}
+	}
+	cfg, err := xcfg.Build(p, s, xcfg.Options{Platform: "windows", Interface: phys.name, LogFile: logFile, ReverseListen: revListen})
 	if err != nil {
+		if authSrv != nil {
+			authSrv.Close()
+		}
 		return nil, err
 	}
 	os.WriteFile(filepath.Join(dataDir, "config.json"), cfg, 0o600)
 
-	t := &tunnel{phys: phys, profile: p}
+	t := &tunnel{phys: phys, profile: p, authSrv: authSrv}
 	// keep the VPN server reachable through the real gateway
 	if p != nil {
 		if ip, err := netip.ParseAddr(p.Address); err == nil && ip.Is4() && phys.gateway.IsValid() {
@@ -200,6 +244,10 @@ func (t *tunnel) cleanup() {
 }
 
 func (t *tunnel) stop() {
+	if t.authSrv != nil {
+		t.authSrv.Close()
+		t.authSrv = nil
+	}
 	if t.inst != nil {
 		t.inst.Close()
 		t.inst = nil
