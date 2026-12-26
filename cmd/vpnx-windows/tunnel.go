@@ -101,19 +101,19 @@ func startTunnel(p *profile.Profile, s xcfg.Settings, dataDir string, phys *phys
 		}
 	}
 
-	// Release any stale "VPNX" Wintun adapter left by a previous abnormal exit and retry on ERROR_ALREADY_EXISTS.
+	// Release any stale "VPNX" Wintun adapter and retry on transient ERROR_ALREADY_EXISTS / ERROR_ALREADY_INITIALIZED.
 	cleanupStaleWintun(xcfg.TunName)
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < 4; attempt++ {
 		t.inst, err = engine.Start(cfg, assets)
 		if err == nil {
 			break
 		}
-		if !isWintunExistsErr(err) || attempt == 2 {
+		if !isWintunRetryableErr(err) || attempt == 3 {
 			t.cleanup()
 			return nil, fmt.Errorf("Xray: %w", err)
 		}
 		cleanupStaleWintun(xcfg.TunName)
-		time.Sleep(700 * time.Millisecond)
+		time.Sleep(time.Duration(attempt+1) * 700 * time.Millisecond)
 	}
 
 	var ifc *net.Interface
@@ -203,6 +203,9 @@ func (t *tunnel) stop() {
 	if t.inst != nil {
 		t.inst.Close()
 		t.inst = nil
+		// Give Windows Wintun a moment to release the adapter before a subsequent reconnect.
+		time.Sleep(400 * time.Millisecond)
+		cleanupStaleWintun(xcfg.TunName)
 	}
 	t.cleanup()
 	flushDNS()
@@ -248,15 +251,17 @@ func flushDNS() {
 	}
 }
 
-func isWintunExistsErr(err error) bool {
+func isWintunRetryableErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.Errno(1247)) { // ERROR_ALREADY_INITIALIZED
 		return true
 	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "already exists")
+	return strings.Contains(msg, "already exists") ||
+		strings.Contains(msg, "already been completed") ||
+		strings.Contains(msg, "initialization operation")
 }
 
 // cleanupStaleWintun opens and immediately closes any orphaned Wintun adapter with the given name

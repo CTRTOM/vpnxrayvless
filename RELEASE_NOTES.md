@@ -1,3 +1,3 @@
-## VPNX 1.4.3
+## VPNX 1.4.4
 
-- **Исправление высокой нагрузки на CPU (~20% в простое на Windows):** устранена бесконечная UDP-петля маршрутизации в Wintun (multicast/broadcast/link-local и IPv6 при выключенной опции «IPv6 через VPN» теперь корректно отбрасываются в `blackhole` вместо отправки обратно в `direct` и зацикливания через адаптер `VPNX`).
+- **Windows (исправление автопереподключения Wintun):** устранена ошибка `Xray: An attempt was made to perform an initialization operation when initialization has already been completed.` (`ERROR_ALREADY_INITIALIZED`, код `1247`) при переподключении и переключении транспорта (например TCP → Hysteria2). Добавлена пауза/очистка адаптера `VPNX` в `stop()` и автоматический повтор запуска с нарастающей задержкой.
